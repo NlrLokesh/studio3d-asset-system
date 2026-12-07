@@ -1,7 +1,194 @@
 {
-  "generated_at": "2026-12-07T17:56:55.074176+00:00",
-  "asset_count": 1,
+  "generated_at": "2026-12-07T19:14:45.432044+00:00",
+  "asset_count": 6,
   "assets": [
+    {
+      "asset_id": "BLD-HOUSE-000001",
+      "asset_uuid": "af254fe8-b287-49c1-86fe-f62f35b2a303",
+      "name": "Nellore Street House",
+      "description": "Single-story street-facing house and shop building",
+      "category": "BLD",
+      "subtype": "HOUSE",
+      "version_tag": "v001",
+      "lifecycle_state": "APPROVED",
+      "generation_method": "blender_parametric",
+      "source_license": "Custom-Original",
+      "target_platform": "Android",
+      "dimensions_m": {
+        "width_x_m": 6.8,
+        "length_y_m": 6.6607,
+        "height_z_m": 4.4479,
+        "min_z_m": 0.0
+      },
+      "polycount_lod0": 108,
+      "polycount_lod1": 108,
+      "polycount_lod2": 108,
+      "tags": [
+        "architecture",
+        "building",
+        "house",
+        "nellore"
+      ],
+      "projects": [],
+      "glb": "assets/BLD-HOUSE-000001/v001/BLD-HOUSE-000001.glb",
+      "previews": [
+        "assets/BLD-HOUSE-000001/v001/preview_front_3q.png",
+        "assets/BLD-HOUSE-000001/v001/preview_rear_3q.png",
+        "assets/BLD-HOUSE-000001/v001/preview_side.png",
+        "assets/BLD-HOUSE-000001/v001/preview_top_3q.png"
+      ],
+      "updated_at": "2026-12-07T19:14:29.173178+00:00"
+    },
+    {
+      "asset_id": "VEH-TRAIN-000001",
+      "asset_uuid": "e694eab3-2095-48de-98b1-f34f040af819",
+      "name": "Nellore Express Passenger Train",
+      "description": "Express passenger rail locomotive with bogie wheels",
+      "category": "VEH",
+      "subtype": "TRAIN",
+      "version_tag": "v001",
+      "lifecycle_state": "APPROVED",
+      "generation_method": "blender_parametric",
+      "source_license": "Custom-Original",
+      "target_platform": "Android",
+      "dimensions_m": {
+        "width_x_m": 3.0001,
+        "length_y_m": 14.2,
+        "height_z_m": 4.1827,
+        "min_z_m": 0.0
+      },
+      "polycount_lod0": 2296,
+      "polycount_lod1": 2296,
+      "polycount_lod2": 1122,
+      "tags": [
+        "express",
+        "nellore",
+        "railway",
+        "train",
+        "vehicle"
+      ],
+      "projects": [],
+      "glb": "assets/VEH-TRAIN-000001/v001/VEH-TRAIN-000001.glb",
+      "previews": [
+        "assets/VEH-TRAIN-000001/v001/preview_front_3q.png",
+        "assets/VEH-TRAIN-000001/v001/preview_rear_3q.png",
+        "assets/VEH-TRAIN-000001/v001/preview_side.png",
+        "assets/VEH-TRAIN-000001/v001/preview_top_3q.png"
+      ],
+      "updated_at": "2026-12-07T19:14:16.838809+00:00"
+    },
+    {
+      "asset_id": "VEH-BUS-000001",
+      "asset_uuid": "e6ab52e7-4425-49c8-aeaf-721d94060793",
+      "name": "APSRTC Express Bus",
+      "description": "Intercity cream and crimson passenger transit bus",
+      "category": "VEH",
+      "subtype": "BUS",
+      "version_tag": "v001",
+      "lifecycle_state": "APPROVED",
+      "generation_method": "blender_parametric",
+      "source_license": "Custom-Original",
+      "target_platform": "Android",
+      "dimensions_m": {
+        "width_x_m": 2.4998,
+        "length_y_m": 8.6,
+        "height_z_m": 2.7651,
+        "min_z_m": 0.0
+      },
+      "polycount_lod0": 2144,
+      "polycount_lod1": 2144,
+      "polycount_lod2": 1120,
+      "tags": [
+        "apsrtc",
+        "bus",
+        "nellore",
+        "vehicle"
+      ],
+      "projects": [],
+      "glb": "assets/VEH-BUS-000001/v001/VEH-BUS-000001.glb",
+      "previews": [
+        "assets/VEH-BUS-000001/v001/preview_front_3q.png",
+        "assets/VEH-BUS-000001/v001/preview_rear_3q.png",
+        "assets/VEH-BUS-000001/v001/preview_side.png",
+        "assets/VEH-BUS-000001/v001/preview_top_3q.png"
+      ],
+      "updated_at": "2026-12-07T19:14:02.835809+00:00"
+    },
+    {
+      "asset_id": "VEH-CAR-000001",
+      "asset_uuid": "7eef3be9-71d3-49d2-af9a-c10c465badf6",
+      "name": "Nellore City Sedan Taxi",
+      "description": "Four-door city taxi sedan for urban traffic",
+      "category": "VEH",
+      "subtype": "CAR",
+      "version_tag": "v001",
+      "lifecycle_state": "APPROVED",
+      "generation_method": "blender_parametric",
+      "source_license": "Custom-Original",
+      "target_platform": "Android",
+      "dimensions_m": {
+        "width_x_m": 1.7347,
+        "length_y_m": 4.25,
+        "height_z_m": 1.5076,
+        "min_z_m": 0.0
+      },
+      "polycount_lod0": 2156,
+      "polycount_lod1": 2156,
+      "polycount_lod2": 1126,
+      "tags": [
+        "car",
+        "nellore",
+        "sedan",
+        "taxi",
+        "vehicle"
+      ],
+      "projects": [],
+      "glb": "assets/VEH-CAR-000001/v001/VEH-CAR-000001.glb",
+      "previews": [
+        "assets/VEH-CAR-000001/v001/preview_front_3q.png",
+        "assets/VEH-CAR-000001/v001/preview_rear_3q.png",
+        "assets/VEH-CAR-000001/v001/preview_side.png",
+        "assets/VEH-CAR-000001/v001/preview_top_3q.png"
+      ],
+      "updated_at": "2026-12-07T19:13:50.536339+00:00"
+    },
+    {
+      "asset_id": "VEH-AUTO-000001",
+      "asset_uuid": "37d08ae3-fc82-4a07-9709-9d38d18d38fd",
+      "name": "Nellore Auto Rickshaw",
+      "description": "Classic yellow-green three-wheeler passenger auto rickshaw",
+      "category": "VEH",
+      "subtype": "AUTO",
+      "version_tag": "v001",
+      "lifecycle_state": "APPROVED",
+      "generation_method": "blender_parametric",
+      "source_license": "Custom-Original",
+      "target_platform": "Android",
+      "dimensions_m": {
+        "width_x_m": 1.4029,
+        "length_y_m": 2.65,
+        "height_z_m": 1.8817,
+        "min_z_m": 0.0
+      },
+      "polycount_lod0": 1852,
+      "polycount_lod1": 1852,
+      "polycount_lod2": 1122,
+      "tags": [
+        "auto",
+        "nellore",
+        "rickshaw",
+        "vehicle"
+      ],
+      "projects": [],
+      "glb": "assets/VEH-AUTO-000001/v001/VEH-AUTO-000001.glb",
+      "previews": [
+        "assets/VEH-AUTO-000001/v001/preview_front_3q.png",
+        "assets/VEH-AUTO-000001/v001/preview_rear_3q.png",
+        "assets/VEH-AUTO-000001/v001/preview_side.png",
+        "assets/VEH-AUTO-000001/v001/preview_top_3q.png"
+      ],
+      "updated_at": "2026-12-07T19:13:37.886519+00:00"
+    },
     {
       "asset_id": "VEH-BIKE-000001",
       "asset_uuid": "01198d2b-cc8c-4621-bb01-6bdc449aaec5",

@@ -43,6 +43,10 @@ VEHICLE_EXPECTED_HIERARCHY: dict[str, tuple[set[str], tuple[str, ...]]] = {
         {"Body_Frame", "Wheel_FL", "Wheel_FR", "Wheel_RL", "Wheel_RR"},
         ("Wheel_FL", "Wheel_FR", "Wheel_RL", "Wheel_RR"),
     ),
+    "TRAIN": (
+        {"Body_Frame", "Wheel_FL", "Wheel_FR", "Wheel_RL", "Wheel_RR"},
+        ("Wheel_FL", "Wheel_FR", "Wheel_RL", "Wheel_RR"),
+    ),
 }
 
 DEFAULT_FALLBACK_BUDGET = AssetBudget(

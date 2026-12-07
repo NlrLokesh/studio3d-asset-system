@@ -128,3 +128,13 @@ All notable project milestones, architectural decisions, and phase completions a
 - Added `Launch_Studio3D_Dashboard.bat` one-click launcher and comprehensive `README.md` with GitHub Pages publishing steps.
 - Added `tests/test_static_catalog.py` (`2/2` web/catalog tests passing).
 - Initialized Git repository on branch `main` with clean `.gitignore` excluding `.venv/`, `logs/`, and `.sqlite` artifacts.
+
+---
+
+## [0.9.2] - 2026-12-07 — Unified Studio UI, `VEH:TRAIN`, & 6-Asset Starter Fleet
+
+### Added
+- Added parametric `VEH:TRAIN` Indian Express locomotive builder (`src/studio3d/blender_engine/scripts/builders.py`) and QA hierarchy validation (`src/studio3d/qa/validators.py`).
+- Upgraded local dashboard UI (`src/studio3d/web/static/{index.html, styles.css, app.js}`) into a unified **Studio (Factory + Live Results)** layout with quick category presets, automatic job polling, and built-in **Where Files Are & Guide** tab.
+- Made `export_static_catalog` resilient to OneDrive folder locks (`ignore_errors=True` cleanup).
+- Produced `VEH-AUTO-000001`, `VEH-CAR-000001`, `VEH-BUS-000001`, `VEH-TRAIN-000001`, and `BLD-HOUSE-000001` into `D:\3DAssetVault` (`6` approved assets, `108` SHA-256 verified files), backed up (`starter_fleet`), and exported all `6` into `docs/`.

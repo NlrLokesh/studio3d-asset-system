@@ -527,6 +527,63 @@ def build_four_wheel_vehicle(subtype: str, params: dict[str, Any] | None = None)
     return {"root": root, "meshes": meshes, "wheel_pivots": pivots}
 
 
+def build_train_locomotive(params: dict[str, Any] | None = None) -> dict[str, Any]:
+    """Build an Indian Express passenger locomotive with bogies & 4 separated wheel pivots."""
+    cfg = params or {}
+    L = float(cfg.get("length_m", 14.2))
+    W = float(cfg.get("width_m", 3.05))
+    wheel_r = float(cfg.get("wheel_radius_m", 0.52))
+    track_x = 0.84
+    front_y = -L * 0.34
+    rear_y = L * 0.34
+    deck_z = wheel_r * 1.65
+
+    root = bpy.data.objects.new("Train_Root", None)
+    bpy.context.scene.collection.objects.link(root)
+
+    mat_body = _make_pbr_material("Train_Blue_Livery", tuple(cfg.get("paint_color", [0.10, 0.28, 0.62, 1.0])), metallic=0.25, roughness=0.35)
+    mat_stripe = _make_pbr_material("Train_Cream_Stripe", (0.94, 0.88, 0.72, 1.0), metallic=0.10, roughness=0.45)
+    mat_trim = _make_pbr_material("Train_Bogie_Steel", (0.14, 0.14, 0.16, 1.0), metallic=0.65, roughness=0.50)
+    mat_glass = _make_pbr_material("Train_Cab_Glass", (0.20, 0.32, 0.44, 1.0), roughness=0.10, emission_color=(1.0, 0.94, 0.78, 1.0), emission_strength=0.6)
+
+    bm = bmesh.new()
+    # Heavy chassis frame, bogie housings & front/rear cowcatchers
+    _add_box_to_bm(bm, (0.0, 0.0, deck_z), (W * 0.96, L, 0.34), mat_idx=2)
+    _add_box_to_bm(bm, (0.0, front_y, wheel_r * 1.1), (W * 0.76, 3.2, 0.42), mat_idx=2)
+    _add_box_to_bm(bm, (0.0, rear_y, wheel_r * 1.1), (W * 0.76, 3.2, 0.42), mat_idx=2)
+    _add_box_to_bm(bm, (0.0, -L * 0.5 - 0.18, wheel_r * 0.72), (W * 0.82, 0.36, 0.48), rot_euler=(math.radians(18), 0, 0), mat_idx=2)
+    # Main locomotive body + horizontal livery stripe + roof housing
+    _add_box_to_bm(bm, (0.0, 0.0, deck_z + 1.45), (W, L * 0.95, 2.55), mat_idx=0)
+    _add_box_to_bm(bm, (0.0, 0.0, deck_z + 1.32), (W + 0.04, L * 0.955, 0.34), mat_idx=1)
+    _add_box_to_bm(bm, (0.0, 0.0, deck_z + 2.84), (W * 0.82, L * 0.86, 0.24), mat_idx=2)
+    # Cab windshields & center headlamp
+    for side in (-0.72, 0.72):
+        _add_box_to_bm(bm, (side, -L * 0.475 - 0.02, deck_z + 1.92), (0.86, 0.06, 0.62), mat_idx=3)
+    _add_box_to_bm(bm, (0.0, -L * 0.475 - 0.03, deck_z + 2.46), (0.34, 0.08, 0.24), mat_idx=3)
+    # Roof exhaust / pantograph assembly
+    _add_box_to_bm(bm, (0.0, -L * 0.22, deck_z + 3.12), (1.1, 1.4, 0.34), mat_idx=2)
+    _add_cyl_to_bm(bm, Vector((0.0, 0.4, deck_z + 2.95)), Vector((0.0, 0.4, deck_z + 3.45)), 0.22, 0.18, 10, mat_idx=2)
+
+    body_obj = _finalize_mesh_obj("Body_Frame", bm, [mat_body, mat_stripe, mat_trim, mat_glass], root, smooth=False)
+
+    wheels_spec = [
+        ("Wheel_FL", Vector((-track_x, front_y, wheel_r))),
+        ("Wheel_FR", Vector((track_x, front_y, wheel_r))),
+        ("Wheel_RL", Vector((-track_x, rear_y, wheel_r))),
+        ("Wheel_RR", Vector((track_x, rear_y, wheel_r))),
+    ]
+    meshes = [body_obj]
+    pivots: dict[str, list[float]] = {}
+    for w_name, loc in wheels_spec:
+        w_obj = _build_wheel_mesh(w_name, wheel_r, 0.16, wheel_r * 0.76, 6, mat_trim, mat_stripe)
+        w_obj.location = loc
+        _link_to_parent(w_obj, root)
+        meshes.append(w_obj)
+        pivots[w_name] = [round(v, 4) for v in loc]
+
+    return {"root": root, "meshes": meshes, "wheel_pivots": pivots}
+
+
 # ---------------------------------------------------------------------------
 # 2. BUILDINGS, ROADS, TREES, PROPS, CHARACTERS, ANIMALS
 # ---------------------------------------------------------------------------
@@ -708,6 +765,7 @@ BUILDERS = {
     "VEH:CAR": lambda params=None: build_four_wheel_vehicle("CAR", params),
     "VEH:BUS": lambda params=None: build_four_wheel_vehicle("BUS", params),
     "VEH:TRUCK": lambda params=None: build_four_wheel_vehicle("TRUCK", params),
+    "VEH:TRAIN": build_train_locomotive,
     "BLD:HOUSE": build_building_house,
     "BLD:DEFAULT": build_building_house,
     "ENV:ROAD": build_road_segment,

@@ -320,7 +320,7 @@ def export_static_catalog(library: AssetLibrary, docs_dir: Path, include_unappro
 
     assets_web_root = out_dir / "assets"
     if assets_web_root.exists():
-        shutil.rmtree(assets_web_root)
+        shutil.rmtree(assets_web_root, ignore_errors=True)
     assets_web_root.mkdir(parents=True, exist_ok=True)
 
     records = library.search_assets(status="ACTIVE", limit=1000)

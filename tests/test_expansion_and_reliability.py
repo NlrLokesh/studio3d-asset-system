@@ -26,6 +26,7 @@ from studio3d.unity_bridge.packager import UnityPackageExporter
         ("VEH", "CAR", {"Body_Frame", "Wheel_FL", "Wheel_FR", "Wheel_RL", "Wheel_RR"}),
         ("VEH", "BUS", {"Body_Frame", "Wheel_FL", "Wheel_FR", "Wheel_RL", "Wheel_RR"}),
         ("VEH", "TRUCK", {"Body_Frame", "Wheel_FL", "Wheel_FR", "Wheel_RL", "Wheel_RR"}),
+        ("VEH", "TRAIN", {"Body_Frame", "Wheel_FL", "Wheel_FR", "Wheel_RL", "Wheel_RR"}),
         ("BLD", "HOUSE", {"House_Structure"}),
         ("ENV", "ROAD", {"Road_Segment"}),
         ("ENV", "TREE", {"Tree_Mesh"}),

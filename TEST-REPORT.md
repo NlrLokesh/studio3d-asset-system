@@ -129,3 +129,11 @@ Observed Result: **`22 passed in 84.61s`** (9 Phase 2 + 5 Phase 3 + 3 Phase 4 + 
 ## 10. GitHub Pages Static 3D Catalog & Website Export (`tests/test_static_catalog.py`)
 - **`studio3d web export-catalog`:** Exported sanitized `docs/` static site (`index.html`, `styles.css`, `catalog.js`, `data/catalog.json`, `assets/VEH-BIKE-000001/v001/{.glb, 4 previews}`).
 - **`pytest tests/test_static_catalog.py tests/test_dashboard.py`:** **`2 passed in 18.63s`** (verified zero local-path leaks in `catalog.json` + `/api/catalog/export`).
+
+---
+
+## 11. Unified Studio UI, `VEH:TRAIN`, & 6-Asset Fleet Verification
+- **`VEH:TRAIN` + Disaster Recovery (`pytest tests/test_expansion_and_reliability.py -k "TRAIN or disaster"`):** **`2 passed in 64.46s`**.
+- **Unified Dashboard + Static Catalog (`pytest tests/test_static_catalog.py tests/test_dashboard.py`):** **`2 passed in 22.50s`**.
+- **Live `D:\3DAssetVault` (`studio3d vault audit`):** `healthy: true`, `db_integrity_ok: true`, `versions_checked: 6`, `files_verified: 108` (`VEH-BIKE-000001`, `VEH-AUTO-000001`, `VEH-CAR-000001`, `VEH-BUS-000001`, `VEH-TRAIN-000001`, `BLD-HOUSE-000001`).
+- **Live `docs/` GitHub Pages Catalog:** `6` approved assets exported cleanly with relative `.glb` + preview PNG paths.

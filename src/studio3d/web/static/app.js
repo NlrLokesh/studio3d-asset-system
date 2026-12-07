@@ -1,6 +1,7 @@
-// Studio3D Control Dashboard Frontend — wired strictly to real FastAPI endpoints.
+// Studio3D Unified Control Dashboard Frontend — wired strictly to real FastAPI endpoints.
 
-let currentAssetDetail = null;
+let studioAssetsCache = [];
+let jobPollTimer = null;
 
 async function api(url, opts = {}) {
   const res = await fetch(url, opts);
@@ -17,21 +18,32 @@ function esc(s) {
   return String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
 }
 
-// Navigation tabs
+window.switchTab = function (tabName) {
+  document.querySelectorAll(".nav-btn").forEach((b) => b.classList.toggle("active", b.dataset.tab === tabName));
+  document.querySelectorAll(".tab").forEach((t) => t.classList.toggle("active", t.id === `tab-${tabName}`));
+  if (tabName === "studio") loadStudioData();
+  if (tabName === "library") searchAssets();
+  if (tabName === "unity") loadUnityStatus();
+  if (tabName === "jobs") loadOpsTabs();
+  if (tabName === "storage") loadStorageAndBackups();
+  if (tabName === "config") { loadConfigAndAI(); loadHealthAndHome(); }
+};
+
 document.querySelectorAll(".nav-btn").forEach((btn) => {
-  btn.addEventListener("click", () => {
-    document.querySelectorAll(".nav-btn").forEach((b) => b.classList.remove("active"));
-    document.querySelectorAll(".tab").forEach((t) => t.classList.remove("active"));
-    btn.classList.add("active");
-    document.getElementById(`tab-${btn.dataset.tab}`).classList.add("active");
-    const tab = btn.dataset.tab;
-    if (tab === "library") searchAssets();
-    if (tab === "unity") loadUnityStatus();
-    if (tab === "jobs") loadOpsTabs();
-    if (tab === "storage") loadStorageAndBackups();
-    if (tab === "config") loadConfigAndAI();
-  });
+  btn.addEventListener("click", () => switchTab(btn.dataset.tab));
 });
+
+window.applyPreset = function (val) {
+  if (!val) return;
+  const [cat, sub, len, defaultName] = val.split("|");
+  document.getElementById("f-category").value = cat;
+  document.getElementById("f-subtype").value = sub;
+  document.getElementById("f-length").value = len;
+  if (!document.getElementById("f-name").value.trim()) {
+    document.getElementById("f-name").value = defaultName;
+  }
+  document.getElementById("f-tags").value = `${sub.toLowerCase()},${cat.toLowerCase()},nellore`;
+};
 
 async function loadHealthAndHome() {
   const h = await api("/api/health");
@@ -46,25 +58,96 @@ async function loadHealthAndHome() {
     <div class="kpi"><div class="label">Running / Failed Jobs</div><div class="val">${h.counts.running_jobs} / ${h.counts.failed_jobs}</div></div>
     <div class="kpi"><div class="label">Vault Free Space</div><div class="val">${h.vault_free_gb ?? "?"} GB</div></div>
   `;
-  document.getElementById("health-details").innerHTML = [
-    ["Vault Root", h.vault_root],
-    ["SQLite Integrity", h.db_integrity_ok ? "PASS" : "FAIL"],
-    ["Blender 5.3", h.blender_exists ? "Ready" : "Missing"],
-    ["Unity 6 Editor", h.unity_exists ? "Ready" : "Missing"],
-    ["NelloreExpress Project", h.unity_project_exists ? "Connected" : "Not Found"],
-    ["Budget Guard (allow_paid_apis)", String(h.allow_paid_apis)],
-  ].map(([k, v]) => `<div class="kv-row"><span class="kv-k">${esc(k)}</span><span>${esc(v)}</span></div>`).join("");
-
-  const list = await api("/api/assets?status=ACTIVE");
-  const recent = list.assets.slice(0, 6);
-  document.getElementById("home-recent-assets").innerHTML = recent.length
-    ? recent.map((a) => `
-        <div class="kv-row">
-          <span><strong>${esc(a.asset_id)}</strong> — ${esc(a.name)}</span>
-          <span class="badge ${a.approved_version ? "ok" : "warn"}">${esc(a.approved_version || a.current_version || "DRAFT")}</span>
-        </div>`).join("")
-    : `<div class="muted">No assets registered yet. Use Create Asset to produce one.</div>`;
+  const hd = document.getElementById("health-details");
+  if (hd) {
+    hd.innerHTML = [
+      ["Vault Root", h.vault_root],
+      ["SQLite Integrity", h.db_integrity_ok ? "PASS" : "FAIL"],
+      ["Blender 5.3", h.blender_exists ? "Ready" : "Missing"],
+      ["Unity 6 Editor", h.unity_exists ? "Ready" : "Missing"],
+      ["NelloreExpress Project", h.unity_project_exists ? "Connected" : "Not Found"],
+      ["Budget Guard (allow_paid_apis)", String(h.allow_paid_apis)],
+    ].map(([k, v]) => `<div class="kv-row"><span class="kv-k">${esc(k)}</span><span>${esc(v)}</span></div>`).join("");
+  }
 }
+
+async function loadStudioData() {
+  const [list, jobsData] = await Promise.all([api("/api/assets?status=ACTIVE"), api("/api/jobs?limit=5")]);
+  studioAssetsCache = list.assets;
+  document.getElementById("studio-count").textContent = studioAssetsCache.length;
+  renderStudioResults();
+
+  const pill = document.getElementById("live-job-pill");
+  const latest = jobsData.jobs[0];
+  if (!latest) {
+    pill.textContent = "Idle";
+    pill.className = "badge";
+    return;
+  }
+  pill.textContent = `${latest.job_id}: ${latest.status}`;
+  pill.className = `badge ${latest.status === "SUCCEEDED" ? "ok" : latest.status === "FAILED" ? "err" : "warn"}`;
+  if (latest.status === "RUNNING" || latest.status === "QUEUED") {
+    scheduleJobPoll();
+  } else if (jobPollTimer) {
+    clearTimeout(jobPollTimer);
+    jobPollTimer = null;
+    loadHealthAndHome();
+  }
+}
+
+function scheduleJobPoll() {
+  if (jobPollTimer) clearTimeout(jobPollTimer);
+  jobPollTimer = setTimeout(() => loadStudioData(), 2500);
+}
+
+window.renderStudioResults = function () {
+  const q = (document.getElementById("studio-search")?.value || "").trim().toLowerCase();
+  const filtered = studioAssetsCache.filter((a) => {
+    if (!q) return true;
+    return [a.asset_id, a.name, a.category, a.subtype, a.description].join(" ").toLowerCase().includes(q);
+  });
+  const grid = document.getElementById("studio-results-grid");
+  grid.innerHTML = filtered.map((a) => `
+    <div class="studio-card" onclick="previewInStudio('${esc(a.asset_id)}')">
+      <div style="display:flex;justify-content:space-between;align-items:center">
+        <strong style="font-size:12px">${esc(a.asset_id)}</strong>
+        <span class="badge ${a.approved_version ? "ok" : "warn"}">${esc(a.approved_version || a.current_version || "DRAFT")}</span>
+      </div>
+      <div style="margin-top:4px;font-weight:600;font-size:13px">${esc(a.name)}</div>
+      <div class="muted" style="font-size:11px;margin-top:2px">${esc(a.category)} / ${esc(a.subtype)}</div>
+    </div>
+  `).join("") || `<div class="muted">No assets match filter.</div>`;
+
+  if (filtered.length > 0 && !document.getElementById("studio-quick-preview").innerHTML) {
+    previewInStudio(filtered[0].asset_id);
+  }
+};
+
+window.previewInStudio = async function (assetId) {
+  const box = document.getElementById("studio-quick-preview");
+  try {
+    const d = await api(`/api/assets/${encodeURIComponent(assetId)}`);
+    const a = d.asset, v = d.version;
+    const previews = d.files.filter((f) => f.role === "preview");
+    box.innerHTML = `
+      <div style="border-top:1px solid var(--border);padding-top:10px">
+        <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:6px">
+          <span><strong>${esc(a.asset_id)}</strong> — ${esc(a.name)} (${v.polycount_lod0 ?? "?"} tris)</span>
+          <button class="btn" onclick="openInInspector('${esc(a.asset_id)}')">Open 3D Viewer &amp; Export</button>
+        </div>
+        <div class="preview-grid">
+          ${previews.map((p) => `<img src="/api/assets/${encodeURIComponent(a.asset_id)}/versions/${encodeURIComponent(v.version_tag)}/file?rel_path=${encodeURIComponent(p.rel_path)}" alt="preview" />`).join("")}
+        </div>
+      </div>`;
+  } catch (err) {
+    box.textContent = err.message;
+  }
+};
+
+window.openInInspector = function (assetId) {
+  switchTab("library");
+  loadAssetDetail(assetId);
+};
 
 window.runAnalyze = async function () {
   const form = document.getElementById("create-form");
@@ -87,11 +170,13 @@ document.getElementById("create-form").addEventListener("submit", async (e) => {
   if (!form.querySelector('input[name="allow_cloud"]').checked) fd.set("allow_cloud", "false");
   fd.set("background", "true");
   const box = document.getElementById("analyze-output");
-  box.textContent = "Submitting production job...";
+  box.textContent = "Submitting production job to Blender 5.3...";
   try {
     const res = await api("/api/generate/produce", { method: "POST", body: fd });
     box.textContent = JSON.stringify(res, null, 2);
     loadHealthAndHome();
+    loadStudioData();
+    scheduleJobPoll();
   } catch (err) {
     box.textContent = `Error: ${err.message}`;
   }
@@ -137,7 +222,7 @@ async function init3DViewer(container, glbUrl) {
     const { GLTFLoader } = await import("https://unpkg.com/three@0.170.0/examples/jsm/loaders/GLTFLoader.js");
 
     const w = container.clientWidth || 540;
-    const h = container.clientHeight || 280;
+    const h = container.clientHeight || 260;
     const scene = new THREE.Scene();
     scene.background = new THREE.Color(0x0b0f17);
     const camera = new THREE.PerspectiveCamera(45, w / h, 0.05, 100);
@@ -158,8 +243,7 @@ async function init3DViewer(container, glbUrl) {
     const loader = new GLTFLoader();
     loader.load(glbUrl, (gltf) => {
       const box = new THREE.Box3().setFromObject(gltf.scene);
-      const center = box.getCenter(new THREE.Vector3());
-      gltf.scene.position.sub(center);
+      gltf.scene.position.sub(box.getCenter(new THREE.Vector3()));
       scene.add(gltf.scene);
       statusEl.textContent = "Interactive 3D GLB Preview (drag to orbit, scroll to zoom)";
     });
@@ -179,13 +263,11 @@ async function init3DViewer(container, glbUrl) {
 window.loadAssetDetail = async function (assetId, version = null) {
   const qs = version ? `?version=${encodeURIComponent(version)}` : "";
   const d = await api(`/api/assets/${encodeURIComponent(assetId)}${qs}`);
-  currentAssetDetail = d;
   document.getElementById("asset-detail-empty").style.display = "none";
   const body = document.getElementById("asset-detail-body");
   body.style.display = "block";
 
-  const a = d.asset;
-  const v = d.version;
+  const a = d.asset, v = d.version;
   const glbFile = d.files.find((f) => f.role === "glb");
   const glbUrl = glbFile ? `/api/assets/${encodeURIComponent(a.asset_id)}/versions/${encodeURIComponent(v.version_tag)}/file?rel_path=${encodeURIComponent(glbFile.rel_path)}` : null;
   const previews = d.files.filter((f) => f.role === "preview");
@@ -233,8 +315,7 @@ window.exportUnityPkg = async function (assetId, verTag) {
   msg.textContent = "Exporting Unity 6 URP package...";
   try {
     const res = await api(`/api/assets/${encodeURIComponent(assetId)}/unity-package`, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
+      method: "POST", headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ project_name: "NelloreExpress", version_tag: verTag }),
     });
     msg.textContent = `Exported to: ${res.package_dir}`;
@@ -245,8 +326,7 @@ window.exportUnityPkg = async function (assetId, verTag) {
 
 window.rollbackVer = async function (assetId, verTag) {
   await api(`/api/assets/${encodeURIComponent(assetId)}/rollback`, {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
+    method: "POST", headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ version_tag: verTag, reason: "Dashboard rollback" }),
   });
   loadAssetDetail(assetId, verTag);
@@ -376,7 +456,7 @@ window.exportGithubCatalog = async function () {
   const msg = document.getElementById("catalog-export-msg");
   if (msg) msg.textContent = "Exporting sanitized 3D catalog into docs/ for GitHub Pages...";
   const res = await api("/api/catalog/export", { method: "POST" });
-  if (msg) msg.textContent = `Exported ${res.asset_count} asset(s) to ${res.docs_dir}. Commit & push docs/ to update GitHub Pages.`;
+  if (msg) msg.textContent = `Exported ${res.asset_count} asset(s) to ${res.docs_dir}. Run: git add docs; git commit -m "Update catalog"; git push`;
 };
 
 window.createBackup = async function () {
@@ -441,7 +521,7 @@ document.getElementById("cfg-form").addEventListener("submit", async (e) => {
 });
 
 window.refreshAll = async function () {
-  await loadHealthAndHome();
+  await Promise.all([loadHealthAndHome(), loadStudioData()]);
 };
 
-loadHealthAndHome();
+refreshAll();

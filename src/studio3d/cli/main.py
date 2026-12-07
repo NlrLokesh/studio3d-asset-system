@@ -217,6 +217,13 @@ def cmd_asset_history(args: argparse.Namespace) -> int:
     return 0
 
 
+def cmd_asset_delete(args: argparse.Namespace) -> int:
+    lib, _, _ = _build_library(args.config)
+    summary = lib.delete_asset(args.asset_id, confirm=args.confirm)
+    print(json.dumps(summary, indent=2))
+    return 0
+
+
 def cmd_generate_backends(args: argparse.Namespace) -> int:
     cfg = load_config(args.config)
     router = GenerationRouter(cfg)
@@ -430,6 +437,10 @@ def build_parser() -> argparse.ArgumentParser:
     a_hist = asset_sub.add_parser("history", help="Show audit event history for an asset")
     a_hist.add_argument("asset_id")
 
+    a_del = asset_sub.add_parser("delete", help="Permanently delete a vault asset (requires --confirm)")
+    a_del.add_argument("asset_id")
+    a_del.add_argument("--confirm", action="store_true", help="Explicitly confirm irreversible deletion")
+
     gen_p = sub.add_parser("generate", help="Analyze requests and run 3D generation pipeline")
     gen_sub = gen_p.add_subparsers(dest="gen_cmd", required=True)
     gen_sub.add_parser("backends", help="Show local/cloud generation backend status")
@@ -516,6 +527,7 @@ def main(argv: Optional[list[str]] = None) -> int:
                 "retrieve": cmd_asset_retrieve,
                 "export": cmd_asset_export,
                 "history": cmd_asset_history,
+                "delete": cmd_asset_delete,
             }
             return dispatch[args.asset_cmd](args)
         if args.command == "generate":

@@ -138,3 +138,17 @@ All notable project milestones, architectural decisions, and phase completions a
 - Upgraded local dashboard UI (`src/studio3d/web/static/{index.html, styles.css, app.js}`) into a unified **Studio (Factory + Live Results)** layout with quick category presets, automatic job polling, and built-in **Where Files Are & Guide** tab.
 - Made `export_static_catalog` resilient to OneDrive folder locks (`ignore_errors=True` cleanup).
 - Produced `VEH-AUTO-000001`, `VEH-CAR-000001`, `VEH-BUS-000001`, `VEH-TRAIN-000001`, and `BLD-HOUSE-000001` into `D:\3DAssetVault` (`6` approved assets, `108` SHA-256 verified files), backed up (`starter_fleet`), and exported all `6` into `docs/`.
+
+---
+
+## [0.9.3] - 2026-12-08 — Live Free HF ZeroGPU Adapter, Vault Cleanup & Confirmation Delete
+
+### Added
+- Added `gradio_client>=1.0.0` to `pyproject.toml` dependencies (`gradio_client 2.7.2` installed in `.venv`).
+- Upgraded `HuggingFaceZeroGPUBackend` (`src/studio3d/generation/backends.py`) with `gradio_client.handle_file(...)` support, real schema-mapped calls for `trellis-community/TRELLIS` and `TencentARC/InstantMesh` (plus `microsoft/TRELLIS.2` and `VAST-AI/TripoSG`), automatic Space fallback, `.glb`-prioritized output normalization, and `HF_TOKEN` env support notice.
+- Added confirmation-gated `AssetLibrary.delete_asset(asset_id, confirm=True)` (`src/studio3d/registry/asset_library.py`) and CLI `studio3d asset delete <ASSET_ID> --confirm` (`src/studio3d/cli/main.py`).
+- Clarified single-view photo cropping guidance in `src/studio3d/web/static/index.html` and photo fallback/cloud notices in `src/studio3d/web/static/app.js`.
+- Added unit coverage in `tests/test_generation_router.py` and `tests/test_asset_library.py`.
+
+### Vault Maintenance
+- Removed the accidental `ANIM-DOMESTIC-000001` test asset from `D:\3DAssetVault`, audited integrity (`6` approved versions, `108` verified files, `healthy: true`), refreshed `docs/` (`6` assets), and saved verified snapshot `20261207_200638_412833_post_cleanup`.

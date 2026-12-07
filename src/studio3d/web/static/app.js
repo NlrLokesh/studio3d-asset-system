@@ -112,7 +112,9 @@ async function loadStudioData() {
         const res = tracked.result_json;
         let note = "";
         if (res.backend_used === "blender_parametric" && uploadedImagesCountOnSubmit > 0 && !uploadedExternalOnSubmit) {
-          note = "\n\nNOTE: Your uploaded photo was saved in refs/, but offline 'blender_parametric' uses a preset 3D template (not image-to-3D AI) because free HF ZeroGPU / gradio_client is not active. To generate a custom 3D mesh from your photo, download a .glb from huggingface.co/spaces/microsoft/TRELLIS.2 and attach it under 'External AI Model'.";
+          note = "\n\nNOTE: Your uploaded photo was saved in refs/, but offline 'blender_parametric' ran instead of cloud photo-to-3D (daily free HF ZeroGPU quota exhausted, remote queue/error fallback, or VEH/BIKE wheel-rig rule). Check Tab 7 (AI Backends) or choose 'HF ZeroGPU Photo-to-3D' explicitly.";
+        } else if (res.backend_used === "hf_zerogpu") {
+          note = `\n\nFree Photo-to-3D AI succeeded via Hugging Face (${res.ai_model_name || "ZeroGPU"}) and was refined + QA-checked in Blender 5.3!`;
         }
         box.textContent = JSON.stringify(res, null, 2) + note;
         await previewInStudio(res.asset_id);

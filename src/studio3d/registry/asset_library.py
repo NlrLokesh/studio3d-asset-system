@@ -1179,3 +1179,56 @@ class AssetLibrary:
             "versions_indexed": versions_indexed,
             "files_indexed": files_indexed,
         }
+
+    def delete_asset(self, asset_id: str, confirm: bool = False) -> dict[str, Any]:
+        """Permanently delete an asset, its SQLite records, and its vault folder (requires confirm=True)."""
+        if not confirm:
+            raise Studio3DError(
+                f"Refusing to delete '{asset_id}' without explicit confirmation (confirm=True)"
+            )
+        asset = self.get_asset(asset_id)
+        asset_dir = self.storage.resolve_safe_path(Path("assets") / asset.category / asset.asset_id)
+
+        with self.db.transaction() as conn:
+            dependents = [
+                r["asset_id"]
+                for r in conn.execute(
+                    "SELECT asset_id FROM assets WHERE derived_from_uuid = ?",
+                    (asset.asset_uuid,),
+                ).fetchall()
+            ]
+            if dependents:
+                raise Studio3DError(
+                    f"Cannot delete '{asset.asset_id}' because dependent assets exist: {', '.join(dependents)}"
+                )
+
+            ver_ids = [
+                r["version_id"]
+                for r in conn.execute(
+                    "SELECT version_id FROM asset_versions WHERE asset_uuid = ?",
+                    (asset.asset_uuid,),
+                ).fetchall()
+            ]
+            for vid in ver_ids:
+                conn.execute("DELETE FROM qa_reports WHERE version_id = ?", (vid,))
+                conn.execute("DELETE FROM asset_files WHERE version_id = ?", (vid,))
+
+            conn.execute("DELETE FROM project_usages WHERE asset_uuid = ?", (asset.asset_uuid,))
+            conn.execute("DELETE FROM jobs WHERE asset_uuid = ?", (asset.asset_uuid,))
+            conn.execute("DELETE FROM asset_events WHERE asset_uuid = ?", (asset.asset_uuid,))
+            conn.execute("DELETE FROM asset_tags WHERE asset_uuid = ?", (asset.asset_uuid,))
+            conn.execute("DELETE FROM asset_versions WHERE asset_uuid = ?", (asset.asset_uuid,))
+            conn.execute("DELETE FROM assets_fts WHERE asset_id = ?", (asset.asset_id,))
+            conn.execute("DELETE FROM assets WHERE asset_uuid = ?", (asset.asset_uuid,))
+
+        removed_disk = False
+        if asset_dir.exists():
+            shutil.rmtree(asset_dir)
+            removed_disk = True
+
+        logger.warning("Deleted vault asset %s (%d version(s), removed_disk=%s)", asset.asset_id, len(ver_ids), removed_disk)
+        return {
+            "deleted_asset_id": asset.asset_id,
+            "deleted_versions": len(ver_ids),
+            "removed_disk": removed_disk,
+        }

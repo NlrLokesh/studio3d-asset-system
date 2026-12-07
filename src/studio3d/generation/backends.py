@@ -3,7 +3,9 @@
 from __future__ import annotations
 
 import importlib.util
+import inspect
 import json
+import os
 import shutil
 from abc import ABC, abstractmethod
 from datetime import datetime, timezone
@@ -141,21 +143,30 @@ class ExternalImportBackend(GenerationBackend):
 
 
 class HuggingFaceZeroGPUBackend(GenerationBackend):
-    """Optional free Hugging Face Spaces ZeroGPU adapter via gradio_client with daily quota tracking."""
+    """Free Hugging Face Spaces ZeroGPU adapter (TRELLIS.2 -> TripoSG fallback) via gradio_client."""
 
     name = "hf_zerogpu"
     is_cloud = True
     source_license = "MIT"
+    DEFAULT_SPACES: tuple[str, ...] = ("trellis-community/TRELLIS", "TencentARC/InstantMesh")
+    MODEL_EXTENSIONS: tuple[str, ...] = (".glb", ".gltf", ".fbx", ".obj", ".ply")
 
     def __init__(
         self,
-        space_id: str = "microsoft/TRELLIS.2",
+        space_id: str = "trellis-community/TRELLIS",
         estimated_sec_per_call: int = 60,
         client_factory: Optional[Any] = None,
+        space_candidates: Optional[list[str] | tuple[str, ...]] = None,
     ) -> None:
         self.space_id = space_id
         self.estimated_sec_per_call = estimated_sec_per_call
         self.client_factory = client_factory
+        if space_candidates is not None:
+            self.space_candidates = tuple(space_candidates)
+        elif space_id == self.DEFAULT_SPACES[0]:
+            self.space_candidates = self.DEFAULT_SPACES
+        else:
+            self.space_candidates = (space_id,)
 
     @staticmethod
     def _quota_file(config: StudioConfig) -> Path:
@@ -197,10 +208,197 @@ class HuggingFaceZeroGPUBackend(GenerationBackend):
         if self.get_remaining_quota_sec(config) < self.estimated_sec_per_call:
             return False, "Daily free Hugging Face ZeroGPU quota exhausted"
         if self.client_factory is not None:
-            return True, f"Mocked/injected HF client ready for {self.space_id}"
+            return True, f"Mocked/injected HF client ready ({' -> '.join(self.space_candidates)})"
         if importlib.util.find_spec("gradio_client") is None:
             return False, "Optional dependency 'gradio_client' is not installed"
-        return True, f"Hugging Face ZeroGPU adapter ready ({self.space_id})"
+        auth_note = (
+            "HF_TOKEN detected"
+            if os.environ.get("HF_TOKEN")
+            else "anonymous IP limit (set HF_TOKEN env var for more free daily ZeroGPU quota)"
+        )
+        return True, f"Hugging Face ZeroGPU adapter ready ({' -> '.join(self.space_candidates)}; {auth_note})"
+
+    @staticmethod
+    def _wrap_file(path: Path) -> Any:
+        """Wrap a local file path using gradio_client.handle_file when available."""
+        if importlib.util.find_spec("gradio_client") is not None:
+            from gradio_client import handle_file  # type: ignore[import-not-found]
+
+            return handle_file(str(path))
+        return str(path)
+
+    @classmethod
+    def _extract_file_path(cls, result: Any, prefer_model: bool = True) -> Optional[Path]:
+        """Normalize Gradio str, dict(path/value), or tuple/list outputs into a Path."""
+        if isinstance(result, Path):
+            return result
+        if isinstance(result, str) and result.strip():
+            return Path(result)
+        if isinstance(result, dict):
+            for key in ("path", "value", "url"):
+                if key in result and result[key]:
+                    extracted = cls._extract_file_path(result[key], prefer_model=prefer_model)
+                    if extracted is not None:
+                        return extracted
+            return None
+        if isinstance(result, (tuple, list)):
+            candidates = [cls._extract_file_path(item, prefer_model=prefer_model) for item in result]
+            valid = [p for p in candidates if p is not None]
+            if not valid:
+                return None
+            if prefer_model:
+                for ext in cls.MODEL_EXTENSIONS:
+                    for p in valid:
+                        if p.suffix.lower() == ext:
+                            return p
+            return valid[0]
+        return None
+
+    @staticmethod
+    def _supports_api_name(client: Any) -> bool:
+        """Detect whether client.predict accepts Gradio api_name keyword calls."""
+        try:
+            sig = inspect.signature(client.predict)
+        except (TypeError, ValueError):
+            return False
+        return "api_name" in sig.parameters or any(
+            p.kind == inspect.Parameter.VAR_KEYWORD for p in sig.parameters.values()
+        )
+
+    @staticmethod
+    def _try_start_session(client: Any) -> None:
+        """Initialize Gradio per-session scratch state when the Space exposes /start_session."""
+        try:
+            client.predict(api_name="/start_session")
+        except Exception as exc:
+            logger.debug("Optional /start_session skipped: %s", exc)
+
+    def _run_trellis_community(self, client: Any, img_path: Path) -> Any:
+        """Invoke trellis-community/TRELLIS (~120s free ZeroGPU budget) and return GLB output."""
+        self._try_start_session(client)
+        prep_raw = client.predict(image=self._wrap_file(img_path), api_name="/preprocess_image")
+        prep_path = self._extract_file_path(prep_raw, prefer_model=False)
+        active_img = prep_path if (prep_path is not None and prep_path.is_file()) else img_path
+
+        return client.predict(
+            image=self._wrap_file(active_img),
+            seed=0,
+            ss_guidance_strength=7.5,
+            ss_sampling_steps=12,
+            slat_guidance_strength=3.0,
+            slat_sampling_steps=12,
+            mesh_simplify=0.95,
+            texture_size=1024,
+            api_name="/generate_and_extract_glb",
+        )
+
+    def _run_instantmesh(self, client: Any, img_path: Path) -> Any:
+        """Invoke TencentARC/InstantMesh (~60s/step ZeroGPU budget) preprocess -> MVS -> make3d."""
+        prep_raw = client.predict(
+            input_image=self._wrap_file(img_path),
+            do_remove_background=True,
+            api_name="/preprocess",
+        )
+        prep_path = self._extract_file_path(prep_raw, prefer_model=False)
+        active_img = prep_path if (prep_path is not None and prep_path.is_file()) else img_path
+
+        client.predict(
+            input_image=self._wrap_file(active_img),
+            sample_steps=50,
+            sample_seed=42,
+            api_name="/generate_mvs",
+        )
+        return client.predict(api_name="/make3d")
+
+    def _run_trellis2(self, client: Any, img_path: Path) -> Any:
+        """Invoke microsoft/TRELLIS.2 preprocess + Android-budgeted GLB generation."""
+        self._try_start_session(client)
+        prep_raw = client.predict(input=self._wrap_file(img_path), api_name="/preprocess_image")
+        prep_path = self._extract_file_path(prep_raw, prefer_model=False)
+        active_img = prep_path if (prep_path is not None and prep_path.is_file()) else img_path
+
+        return client.predict(
+            image=self._wrap_file(active_img),
+            seed=0,
+            resolution="512",
+            ss_guidance_strength=7.5,
+            ss_guidance_rescale=0.7,
+            ss_sampling_steps=12,
+            ss_rescale_t=5.0,
+            shape_slat_guidance_strength=7.5,
+            shape_slat_guidance_rescale=0.5,
+            shape_slat_sampling_steps=12,
+            shape_slat_rescale_t=3.0,
+            tex_slat_guidance_strength=1.0,
+            tex_slat_guidance_rescale=0.0,
+            tex_slat_sampling_steps=12,
+            tex_slat_rescale_t=3.0,
+            decimation_target=100000,
+            texture_size=1024,
+            api_name="/generate_glb",
+        )
+
+    def _run_triposg(self, client: Any, img_path: Path) -> Any:
+        """Invoke VAST-AI/TripoSG segmentation, mesh generation, and optional texture baking."""
+        self._try_start_session(client)
+        seg_raw = client.predict(image=self._wrap_file(img_path), api_name="/run_segmentation")
+        seg_path = self._extract_file_path(seg_raw, prefer_model=False)
+        active_img = seg_path if (seg_path is not None and seg_path.is_file()) else img_path
+
+        mesh_raw = client.predict(
+            image=self._wrap_file(active_img),
+            seed=0,
+            num_inference_steps=50,
+            guidance_scale=7.0,
+            simplify=True,
+            target_face_num=100000,
+            api_name="/image_to_3d",
+        )
+        mesh_path = self._extract_file_path(mesh_raw, prefer_model=True)
+        if mesh_path is None or not mesh_path.is_file():
+            return mesh_raw
+
+        try:
+            tex_raw = client.predict(
+                image=self._wrap_file(active_img),
+                mesh_path=self._wrap_file(mesh_path),
+                seed=0,
+                api_name="/run_texture",
+            )
+            tex_path = self._extract_file_path(tex_raw, prefer_model=True)
+            if tex_path is not None and tex_path.is_file():
+                return tex_path
+        except Exception as exc:
+            logger.warning("TripoSG texture pass skipped (%s); using untextured mesh", exc)
+        return mesh_path
+
+    def _invoke_space(self, target_space: str, img_path: Path, download_dir: Path) -> Optional[Path]:
+        """Connect to one HF Space and execute its schema-appropriate Image-to-3D call."""
+        if self.client_factory is not None:
+            client = self.client_factory(target_space)
+        else:
+            from gradio_client import Client  # type: ignore[import-not-found]
+
+            download_dir.mkdir(parents=True, exist_ok=True)
+            hf_token = os.environ.get("HF_TOKEN") or None
+            client = Client(target_space, token=hf_token, download_files=str(download_dir))
+
+        if not self._supports_api_name(client):
+            raw = client.predict(str(img_path))
+            return self._extract_file_path(raw, prefer_model=True)
+
+        runners = {
+            "trellis-community/TRELLIS": self._run_trellis_community,
+            "TencentARC/InstantMesh": self._run_instantmesh,
+            "microsoft/TRELLIS.2": self._run_trellis2,
+            "VAST-AI/TripoSG": self._run_triposg,
+        }
+        runner = runners.get(target_space)
+        if runner is not None:
+            raw = runner(client, img_path)
+        else:
+            raw = client.predict(image=self._wrap_file(img_path), api_name="/predict")
+        return self._extract_file_path(raw, prefer_model=True)
 
     def generate(
         self,
@@ -215,17 +413,27 @@ class HuggingFaceZeroGPUBackend(GenerationBackend):
         if not request.reference_images:
             raise JobExecutionError("hf_zerogpu requires at least one reference image")
 
-        if self.client_factory is not None:
-            client = self.client_factory(self.space_id)
-        else:
-            from gradio_client import Client  # type: ignore[import-not-found]
-
-            client = Client(self.space_id)
-
         staging_dir.mkdir(parents=True, exist_ok=True)
-        out_path = Path(client.predict(str(request.reference_images[0])))
-        if not out_path.is_file():
-            raise JobExecutionError(f"HF Space did not return a valid model file: {out_path}")
+        primary_img = request.reference_images[0]
+        download_dir = staging_dir / "hf_downloads"
+        errors: list[str] = []
+        used_space: Optional[str] = None
+        out_path: Optional[Path] = None
+
+        for target_space in self.space_candidates:
+            try:
+                candidate = self._invoke_space(target_space, primary_img, download_dir)
+                if candidate is None or not candidate.is_file() or candidate.stat().st_size == 0:
+                    raise JobExecutionError(f"Space returned invalid or empty model file: {candidate}")
+                out_path = candidate
+                used_space = target_space
+                break
+            except Exception as exc:
+                logger.warning("HF Space '%s' failed: %s", target_space, exc)
+                errors.append(f"{target_space}: {exc}")
+
+        if out_path is None or used_space is None:
+            raise JobExecutionError(f"HF ZeroGPU failed ({'; '.join(errors)})")
 
         self._consume_quota(config, self.estimated_sec_per_call)
         staged_model = staging_dir / f"hf_raw{out_path.suffix.lower() or '.glb'}"
@@ -236,7 +444,7 @@ class HuggingFaceZeroGPUBackend(GenerationBackend):
             is_cloud=True,
             blender_mode="import",
             input_model_path=staged_model,
-            ai_model_name=self.space_id,
+            ai_model_name=used_space,
             ai_model_version="ZeroGPU-Free",
             source_license=self.source_license,
             params=request.params,

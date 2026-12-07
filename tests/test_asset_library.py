@@ -271,3 +271,30 @@ def test_save_close_reopen_search_and_reuse_across_subprocesses(tmp_path: Path) 
     )
     assert Path(exported["export_manifest"]).is_file()
     assert (export_dest / "exports" / "bike.fbx").is_file()
+
+
+def test_delete_asset_requires_confirm_and_cleans_db_and_disk(tmp_path: Path) -> None:
+    lib, storage, _ = _make_library(tmp_path)
+    draft = lib.create_asset("ANIM", "DOMESTIC", "Accidental Test Draft", tags=["test"])
+    specs = _seed_sample_files(tmp_path / "del_src")
+    lib.commit_version(draft.asset_id, "blender_parametric", "Custom-Original", specs)
+    lib.record_qa_report(draft.asset_id, "v001", True, {"ok": True})
+    lib.approve_version(draft.asset_id, "v001")
+    lib.export_version_files(draft.asset_id, tmp_path / "exp_del", project_name="TestProj")
+
+    asset_dir = storage.assets_dir / "ANIM" / draft.asset_id
+    assert asset_dir.is_dir()
+
+    # Must refuse without confirm=True
+    with pytest.raises(Studio3DError, match="confirm=True"):
+        lib.delete_asset(draft.asset_id, confirm=False)
+    assert asset_dir.is_dir()
+
+    # Confirmation deletes DB rows, FTS index, and on-disk folder cleanly
+    summary = lib.delete_asset(draft.asset_id, confirm=True)
+    assert summary["deleted_asset_id"] == draft.asset_id
+    assert summary["deleted_versions"] == 1
+    assert summary["removed_disk"] is True
+    assert not asset_dir.exists()
+    assert lib.search_assets(asset_id=draft.asset_id, status=None) == []
+    assert lib.audit_vault()["healthy"] is True

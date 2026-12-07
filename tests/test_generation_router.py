@@ -202,3 +202,86 @@ def test_cli_generate_backends_and_analyze(tmp_path: Path) -> None:
     analysis = json.loads(a_proc.stdout)
     assert analysis["is_exact_replica"] is False
     assert analysis["recommended_backend"] == "blender_parametric"
+
+
+def test_hf_zerogpu_free_spaces_and_fallback(tmp_path: Path) -> None:
+    cfg = load_config(
+        overrides={
+            "vault_root": str(tmp_path / "vault"),
+            "log_dir": str(tmp_path / "logs"),
+            "generation": {"prefer_offline_fallback": True, "hf_zerogpu_daily_limit_sec": 180},
+        }
+    )
+    img = _make_png(tmp_path / "husky.png")
+    seg_img = _make_png(tmp_path / "husky_seg.png")
+    preview_mp4 = tmp_path / "preview.mp4"
+    preview_mp4.write_bytes(b"mp4")
+    trellis_glb = tmp_path / "trellis.glb"
+    trellis_glb.write_bytes(b"glTF-TRELLIS")
+    instant_obj = tmp_path / "instant.obj"
+    instant_obj.write_bytes(b"v 0 0 0")
+    instant_glb = tmp_path / "instant.glb"
+    instant_glb.write_bytes(b"glTF-INSTANT")
+
+    called_endpoints: list[tuple[str, str]] = []
+
+    class _SpaceClient:
+        def __init__(self, space_id: str, fail_primary: bool = False) -> None:
+            self.space_id = space_id
+            self.fail_primary = fail_primary
+
+        def predict(self, *args, api_name=None, **kwargs):
+            called_endpoints.append((self.space_id, str(api_name)))
+            if self.space_id == "trellis-community/TRELLIS":
+                if self.fail_primary and api_name == "/generate_and_extract_glb":
+                    raise RuntimeError("ZeroGPU quota busy")
+                if api_name == "/start_session":
+                    return None
+                if api_name == "/preprocess_image":
+                    return {"path": str(seg_img)}
+                if api_name == "/generate_and_extract_glb":
+                    # Tuple includes .mp4 first; _extract_file_path must pick .glb
+                    return (str(preview_mp4), str(instant_obj), str(trellis_glb))
+            elif self.space_id == "TencentARC/InstantMesh":
+                if api_name == "/preprocess":
+                    return {"path": str(seg_img)}
+                if api_name == "/generate_mvs":
+                    return {"path": str(seg_img)}
+                if api_name == "/make3d":
+                    # Returns (obj, glb); must prefer .glb over .obj
+                    return (str(instant_obj), str(instant_glb))
+            raise AssertionError(f"Unexpected endpoint {self.space_id} {api_name}")
+
+    # 1. Default primary trellis-community/TRELLIS extracts .glb over .mp4/.obj in tuple
+    hf_ok = HuggingFaceZeroGPUBackend(client_factory=lambda sp: _SpaceClient(sp, fail_primary=False))
+    router_ok = GenerationRouter(cfg, backends=[BlenderParametricBackend(), hf_ok])
+    req = AssetRequest(category="ANIM", subtype="DOG", name="Husky", reference_images=[img])
+    _, res1 = router_ok.generate(req, tmp_path / "s_ok")
+    assert res1.backend_name == "hf_zerogpu"
+    assert res1.ai_model_name == "trellis-community/TRELLIS"
+    assert res1.input_model_path is not None and res1.input_model_path.read_bytes() == b"glTF-TRELLIS"
+    assert ("trellis-community/TRELLIS", "/preprocess_image") in called_endpoints
+    assert ("trellis-community/TRELLIS", "/generate_and_extract_glb") in called_endpoints
+
+    # 2. When primary raises, falls back automatically to TencentARC/InstantMesh
+    called_endpoints.clear()
+    hf_fb = HuggingFaceZeroGPUBackend(client_factory=lambda sp: _SpaceClient(sp, fail_primary=True))
+    router_fb = GenerationRouter(cfg, backends=[BlenderParametricBackend(), hf_fb])
+    _, res2 = router_fb.generate(req, tmp_path / "s_fb")
+    assert res2.backend_name == "hf_zerogpu"
+    assert res2.ai_model_name == "TencentARC/InstantMesh"
+    assert res2.input_model_path is not None and res2.input_model_path.read_bytes() == b"glTF-INSTANT"
+    assert ("TencentARC/InstantMesh", "/make3d") in called_endpoints
+
+    # 3. Total Space failure does not consume remaining quota and falls back to blender_parametric
+    before_sec = hf_fb.get_remaining_quota_sec(cfg)
+
+    class _DownClient:
+        def predict(self, *args, api_name=None, **kwargs):
+            raise RuntimeError("Space unavailable")
+
+    hf_down = HuggingFaceZeroGPUBackend(client_factory=lambda _sp: _DownClient())
+    router_down = GenerationRouter(cfg, backends=[BlenderParametricBackend(), hf_down])
+    _, res3 = router_down.generate(req, tmp_path / "s_down")
+    assert res3.backend_name == "blender_parametric"
+    assert hf_down.get_remaining_quota_sec(cfg) == before_sec

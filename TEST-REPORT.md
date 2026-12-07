@@ -137,3 +137,16 @@ Observed Result: **`22 passed in 84.61s`** (9 Phase 2 + 5 Phase 3 + 3 Phase 4 + 
 - **Unified Dashboard + Static Catalog (`pytest tests/test_static_catalog.py tests/test_dashboard.py`):** **`2 passed in 22.50s`**.
 - **Live `D:\3DAssetVault` (`studio3d vault audit`):** `healthy: true`, `db_integrity_ok: true`, `versions_checked: 6`, `files_verified: 108` (`VEH-BIKE-000001`, `VEH-AUTO-000001`, `VEH-CAR-000001`, `VEH-BUS-000001`, `VEH-TRAIN-000001`, `BLD-HOUSE-000001`).
 - **Live `docs/` GitHub Pages Catalog:** `6` approved assets exported cleanly with relative `.glb` + preview PNG paths.
+
+---
+
+## 12. HF ZeroGPU Photo-to-3D Adapter & Confirmation Asset Delete Verification
+
+1. **Core, Asset Library, Generation Router & Blender Expansion Suites (`pytest tests/test_asset_library.py tests/test_generation_router.py tests/test_foundation.py tests/test_expansion_and_reliability.py -v`):**
+   - Observed Result: **`34 passed in 277.57s`** (`0 failed, 0 skipped`), including `test_hf_zerogpu_free_spaces_and_fallback` and `test_delete_asset_requires_confirm_and_cleans_db_and_disk`.
+2. **Dashboard & Static Catalog Suites (`pytest tests/test_dashboard.py tests/test_static_catalog.py -v`, loopback allowed):**
+   - Observed Result: **`3 passed in 77.16s`** (`0 failed, 0 skipped`).
+3. **Live Free HF Space Probing (`trellis-community/TRELLIS`, `TencentARC/InstantMesh`, `microsoft/TRELLIS.2`, `tencent/Hunyuan3D-2.1`, `VAST-AI/TripoSG`):**
+   - Verified `gradio_client 2.7.2` connectivity and schemas: `microsoft/TRELLIS.2` (`360s`) and `tencent/Hunyuan3D-2.1` (`270s`) reject non-PRO ZeroGPU calls; `VAST-AI/TripoSG` raises upstream `RuntimeError`; `trellis-community/TRELLIS` (`/preprocess_image`) and `TencentARC/InstantMesh` (`/preprocess` -> `/generate_mvs`) run free ZeroGPU steps cleanly until anonymous IP ZeroGPU quota (`0s` left) is exhausted, prompting `HF_TOKEN` auth or manual `.glb` import.
+4. **Live `D:\3DAssetVault` Audit & Snapshot (`studio3d asset delete ANIM-DOMESTIC-000001 --confirm` -> `studio3d vault audit` -> `studio3d web export-catalog` -> `studio3d backup create --label post_cleanup`):**
+   - Observed Result: `healthy: true`, `db_integrity_ok: true`, `versions_checked: 6`, `files_verified: 108`, `corrupted_or_missing: []`, `unindexed_on_disk: []`, `docs/` asset count `6`, backup `20261207_200638_412833_post_cleanup` verified (`true`).

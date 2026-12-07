@@ -1,0 +1,447 @@
+// Studio3D Control Dashboard Frontend — wired strictly to real FastAPI endpoints.
+
+let currentAssetDetail = null;
+
+async function api(url, opts = {}) {
+  const res = await fetch(url, opts);
+  const text = await res.text();
+  let data;
+  try { data = JSON.parse(text); } catch { data = { raw: text }; }
+  if (!res.ok) {
+    throw new Error(data.detail || `HTTP ${res.status}`);
+  }
+  return data;
+}
+
+function esc(s) {
+  return String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+}
+
+// Navigation tabs
+document.querySelectorAll(".nav-btn").forEach((btn) => {
+  btn.addEventListener("click", () => {
+    document.querySelectorAll(".nav-btn").forEach((b) => b.classList.remove("active"));
+    document.querySelectorAll(".tab").forEach((t) => t.classList.remove("active"));
+    btn.classList.add("active");
+    document.getElementById(`tab-${btn.dataset.tab}`).classList.add("active");
+    const tab = btn.dataset.tab;
+    if (tab === "library") searchAssets();
+    if (tab === "unity") loadUnityStatus();
+    if (tab === "jobs") loadOpsTabs();
+    if (tab === "storage") loadStorageAndBackups();
+    if (tab === "config") loadConfigAndAI();
+  });
+});
+
+async function loadHealthAndHome() {
+  const h = await api("/api/health");
+  document.getElementById("sidebar-health").innerHTML = `
+    <div>DB: <span class="badge ${h.db_integrity_ok ? "ok" : "err"}">${h.db_integrity_ok ? "OK" : "ERR"}</span></div>
+    <div style="margin-top:4px">Vault Free: <strong>${h.vault_free_gb ?? "?"} GB</strong></div>
+    <div style="margin-top:4px">Paid APIs: <span class="badge ok">${h.allow_paid_apis ? "ON" : "OFF (₹0)"}</span></div>
+  `;
+  document.getElementById("home-kpis").innerHTML = `
+    <div class="kpi"><div class="label">Total Assets</div><div class="val">${h.counts.total_assets}</div></div>
+    <div class="kpi"><div class="label">Approved Assets</div><div class="val">${h.counts.approved_assets}</div></div>
+    <div class="kpi"><div class="label">Running / Failed Jobs</div><div class="val">${h.counts.running_jobs} / ${h.counts.failed_jobs}</div></div>
+    <div class="kpi"><div class="label">Vault Free Space</div><div class="val">${h.vault_free_gb ?? "?"} GB</div></div>
+  `;
+  document.getElementById("health-details").innerHTML = [
+    ["Vault Root", h.vault_root],
+    ["SQLite Integrity", h.db_integrity_ok ? "PASS" : "FAIL"],
+    ["Blender 5.3", h.blender_exists ? "Ready" : "Missing"],
+    ["Unity 6 Editor", h.unity_exists ? "Ready" : "Missing"],
+    ["NelloreExpress Project", h.unity_project_exists ? "Connected" : "Not Found"],
+    ["Budget Guard (allow_paid_apis)", String(h.allow_paid_apis)],
+  ].map(([k, v]) => `<div class="kv-row"><span class="kv-k">${esc(k)}</span><span>${esc(v)}</span></div>`).join("");
+
+  const list = await api("/api/assets?status=ACTIVE");
+  const recent = list.assets.slice(0, 6);
+  document.getElementById("home-recent-assets").innerHTML = recent.length
+    ? recent.map((a) => `
+        <div class="kv-row">
+          <span><strong>${esc(a.asset_id)}</strong> — ${esc(a.name)}</span>
+          <span class="badge ${a.approved_version ? "ok" : "warn"}">${esc(a.approved_version || a.current_version || "DRAFT")}</span>
+        </div>`).join("")
+    : `<div class="muted">No assets registered yet. Use Create Asset to produce one.</div>`;
+}
+
+window.runAnalyze = async function () {
+  const form = document.getElementById("create-form");
+  const fd = new FormData(form);
+  if (!form.querySelector('input[name="allow_cloud"]').checked) fd.set("allow_cloud", "false");
+  const box = document.getElementById("analyze-output");
+  box.textContent = "Analyzing request...";
+  try {
+    const res = await api("/api/generate/analyze", { method: "POST", body: fd });
+    box.textContent = JSON.stringify(res, null, 2);
+  } catch (err) {
+    box.textContent = `Error: ${err.message}`;
+  }
+};
+
+document.getElementById("create-form").addEventListener("submit", async (e) => {
+  e.preventDefault();
+  const form = e.target;
+  const fd = new FormData(form);
+  if (!form.querySelector('input[name="allow_cloud"]').checked) fd.set("allow_cloud", "false");
+  fd.set("background", "true");
+  const box = document.getElementById("analyze-output");
+  box.textContent = "Submitting production job...";
+  try {
+    const res = await api("/api/generate/produce", { method: "POST", body: fd });
+    box.textContent = JSON.stringify(res, null, 2);
+    loadHealthAndHome();
+  } catch (err) {
+    box.textContent = `Error: ${err.message}`;
+  }
+});
+
+window.searchAssets = async function () {
+  const params = new URLSearchParams();
+  const q = document.getElementById("s-query").value.trim();
+  const id = document.getElementById("s-id").value.trim();
+  const cat = document.getElementById("s-cat").value;
+  const proj = document.getElementById("s-proj").value.trim();
+  const st = document.getElementById("s-state").value;
+  if (q) params.set("query", q);
+  if (id) params.set("asset_id", id);
+  if (cat) params.set("category", cat);
+  if (proj) params.set("project", proj);
+  if (st) params.set("state", st);
+
+  const data = await api(`/api/assets?${params.toString()}`);
+  document.getElementById("asset-count").textContent = data.count;
+  const listEl = document.getElementById("asset-list");
+  listEl.innerHTML = data.assets.map((a) => `
+    <div class="asset-item" onclick="loadAssetDetail('${esc(a.asset_id)}')">
+      <div style="display:flex;justify-content:space-between">
+        <strong>${esc(a.asset_id)}</strong>
+        <span class="badge ${a.approved_version ? "ok" : "warn"}">${esc(a.approved_version || a.current_version || "DRAFT")}</span>
+      </div>
+      <div style="margin-top:3px">${esc(a.name)}</div>
+      <div class="muted" style="font-size:11px;margin-top:3px">${esc(a.category)}/${esc(a.subtype)}</div>
+    </div>
+  `).join("") || `<div class="muted">No matching assets found.</div>`;
+};
+
+async function init3DViewer(container, glbUrl) {
+  const statusEl = container.querySelector(".viewer-3d-status");
+  if (!glbUrl) {
+    statusEl.textContent = "No GLB mesh in this version — showing Blender turnaround renders below.";
+    return;
+  }
+  try {
+    const THREE = await import("https://unpkg.com/three@0.170.0/build/three.module.js");
+    const { OrbitControls } = await import("https://unpkg.com/three@0.170.0/examples/jsm/controls/OrbitControls.js");
+    const { GLTFLoader } = await import("https://unpkg.com/three@0.170.0/examples/jsm/loaders/GLTFLoader.js");
+
+    const w = container.clientWidth || 540;
+    const h = container.clientHeight || 280;
+    const scene = new THREE.Scene();
+    scene.background = new THREE.Color(0x0b0f17);
+    const camera = new THREE.PerspectiveCamera(45, w / h, 0.05, 100);
+    camera.position.set(2.3, 1.4, 2.3);
+
+    const renderer = new THREE.WebGLRenderer({ antialias: true });
+    renderer.setSize(w, h);
+    container.insertBefore(renderer.domElement, statusEl);
+
+    const controls = new OrbitControls(camera, renderer.domElement);
+    controls.enableDamping = true;
+
+    scene.add(new THREE.HemisphereLight(0xffffff, 0x334155, 1.3));
+    const dir = new THREE.DirectionalLight(0xffffff, 1.8);
+    dir.position.set(4, 6, 4);
+    scene.add(dir);
+
+    const loader = new GLTFLoader();
+    loader.load(glbUrl, (gltf) => {
+      const box = new THREE.Box3().setFromObject(gltf.scene);
+      const center = box.getCenter(new THREE.Vector3());
+      gltf.scene.position.sub(center);
+      scene.add(gltf.scene);
+      statusEl.textContent = "Interactive 3D GLB Preview (drag to orbit, scroll to zoom)";
+    });
+
+    function animate() {
+      if (!document.body.contains(renderer.domElement)) { renderer.dispose(); return; }
+      requestAnimationFrame(animate);
+      controls.update();
+      renderer.render(scene, camera);
+    }
+    animate();
+  } catch {
+    statusEl.textContent = "Offline mode (Three.js CDN unreachable) — Blender turnaround previews shown below.";
+  }
+}
+
+window.loadAssetDetail = async function (assetId, version = null) {
+  const qs = version ? `?version=${encodeURIComponent(version)}` : "";
+  const d = await api(`/api/assets/${encodeURIComponent(assetId)}${qs}`);
+  currentAssetDetail = d;
+  document.getElementById("asset-detail-empty").style.display = "none";
+  const body = document.getElementById("asset-detail-body");
+  body.style.display = "block";
+
+  const a = d.asset;
+  const v = d.version;
+  const glbFile = d.files.find((f) => f.role === "glb");
+  const glbUrl = glbFile ? `/api/assets/${encodeURIComponent(a.asset_id)}/versions/${encodeURIComponent(v.version_tag)}/file?rel_path=${encodeURIComponent(glbFile.rel_path)}` : null;
+  const previews = d.files.filter((f) => f.role === "preview");
+
+  body.innerHTML = `
+    <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:8px">
+      <div><strong>${esc(a.asset_id)}</strong> — ${esc(a.name)} <span class="badge ok">${esc(v.version_tag)} (${esc(v.lifecycle_state)})</span></div>
+      <span class="badge ok">SHA-256 Verified</span>
+    </div>
+    <div class="viewer-3d" id="viewer-box"><div class="viewer-3d-status">Loading 3D GLB viewer...</div></div>
+    <div class="preview-grid">
+      ${previews.map((p) => `<img src="/api/assets/${encodeURIComponent(a.asset_id)}/versions/${encodeURIComponent(v.version_tag)}/file?rel_path=${encodeURIComponent(p.rel_path)}" alt="${esc(p.rel_path)}" />`).join("")}
+    </div>
+    <div class="kv-list" style="margin-top:12px">
+      <div class="kv-row"><span class="kv-k">UUID</span><span>${esc(a.asset_uuid)}</span></div>
+      <div class="kv-row"><span class="kv-k">Method / License</span><span>${esc(v.generation_method)} / ${esc(v.source_license)}</span></div>
+      <div class="kv-row"><span class="kv-k">Dimensions (m)</span><span>${esc(JSON.stringify(v.dimensions_json))}</span></div>
+      <div class="kv-row"><span class="kv-k">Polygons (LOD0 / 1 / 2)</span><span>${v.polycount_lod0 ?? "?"} / ${v.polycount_lod1 ?? "?"} / ${v.polycount_lod2 ?? "?"}</span></div>
+      <div class="kv-row"><span class="kv-k">Tags</span><span>${esc(d.tags.join(", "))}</span></div>
+    </div>
+    <div class="btn-row" style="margin-top:12px">
+      <button class="btn secondary" onclick="exportUnityPkg('${esc(a.asset_id)}','${esc(v.version_tag)}')">Export Unity 6 URP Package</button>
+    </div>
+    <div id="detail-action-msg" class="muted" style="margin-top:6px"></div>
+    <h3 style="margin-top:14px">Versions &amp; Rollback</h3>
+    <table>
+      <tr><th>Version</th><th>State</th><th>Method</th><th>LOD0</th><th>Action</th></tr>
+      ${d.versions.map((ver) => `
+        <tr>
+          <td><a href="#" style="color:#60a5fa" onclick="loadAssetDetail('${esc(a.asset_id)}','${esc(ver.version_tag)}');return false;">${esc(ver.version_tag)}</a></td>
+          <td>${esc(ver.lifecycle_state)}</td>
+          <td>${esc(ver.generation_method)}</td>
+          <td>${ver.polycount_lod0 ?? "-"}</td>
+          <td>${ver.version_tag !== a.approved_version && ver.lifecycle_state !== "QA_FAILED" ? `<button class="btn" onclick="rollbackVer('${esc(a.asset_id)}','${esc(ver.version_tag)}')">Rollback Here</button>` : (ver.version_tag === a.approved_version ? "Active Approved" : "-")}</td>
+        </tr>`).join("")}
+    </table>
+    <h3 style="margin-top:14px">Stored Vault Files (${d.files.length})</h3>
+    <div class="code-block" style="max-height:150px">${d.files.map((f) => `${f.role.padEnd(10)} ${f.rel_path} (${f.size_bytes} B)`).join("\n")}</div>
+  `;
+  init3DViewer(document.getElementById("viewer-box"), glbUrl);
+};
+
+window.exportUnityPkg = async function (assetId, verTag) {
+  const msg = document.getElementById("detail-action-msg");
+  msg.textContent = "Exporting Unity 6 URP package...";
+  try {
+    const res = await api(`/api/assets/${encodeURIComponent(assetId)}/unity-package`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ project_name: "NelloreExpress", version_tag: verTag }),
+    });
+    msg.textContent = `Exported to: ${res.package_dir}`;
+  } catch (err) {
+    msg.textContent = `Export failed: ${err.message}`;
+  }
+};
+
+window.rollbackVer = async function (assetId, verTag) {
+  await api(`/api/assets/${encodeURIComponent(assetId)}/rollback`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ version_tag: verTag, reason: "Dashboard rollback" }),
+  });
+  loadAssetDetail(assetId, verTag);
+};
+
+window.compareAssets = async function () {
+  const lId = document.getElementById("cmp-left-id").value.trim();
+  const rId = document.getElementById("cmp-right-id").value.trim();
+  const lVer = document.getElementById("cmp-left-ver").value.trim();
+  const rVer = document.getElementById("cmp-right-ver").value.trim();
+  const qs = new URLSearchParams({ left_id: lId, right_id: rId });
+  if (lVer) qs.set("left_ver", lVer);
+  if (rVer) qs.set("right_ver", rVer);
+
+  const el = document.getElementById("compare-result");
+  try {
+    const res = await api(`/api/compare?${qs.toString()}`);
+    el.innerHTML = [res.left, res.right].map((side) => {
+      const prev = side.files.find((f) => f.role === "preview");
+      const imgTag = prev
+        ? `<img style="width:100%;max-height:200px;object-fit:contain;border-radius:6px;background:#0b0e14" src="/api/assets/${encodeURIComponent(side.asset.asset_id)}/versions/${encodeURIComponent(side.version.version_tag)}/file?rel_path=${encodeURIComponent(prev.rel_path)}" />`
+        : "";
+      return `
+        <div class="card">
+          <h3>${esc(side.asset.asset_id)} (${esc(side.version.version_tag)})</h3>
+          ${imgTag}
+          <div class="kv-list" style="margin-top:8px">
+            <div class="kv-row"><span class="kv-k">Name</span><span>${esc(side.asset.name)}</span></div>
+            <div class="kv-row"><span class="kv-k">State</span><span>${esc(side.version.lifecycle_state)}</span></div>
+            <div class="kv-row"><span class="kv-k">Method</span><span>${esc(side.version.generation_method)}</span></div>
+            <div class="kv-row"><span class="kv-k">LOD0 / 1 / 2</span><span>${side.version.polycount_lod0} / ${side.version.polycount_lod1} / ${side.version.polycount_lod2}</span></div>
+            <div class="kv-row"><span class="kv-k">Dimensions</span><span>${esc(JSON.stringify(side.version.dimensions_json))}</span></div>
+          </div>
+        </div>`;
+    }).join("");
+  } catch (err) {
+    el.innerHTML = `<div class="card">${esc(err.message)}</div>`;
+  }
+};
+
+window.loadUnityStatus = async function () {
+  const u = await api("/api/unity/status");
+  document.getElementById("unity-status-box").innerHTML = [
+    ["Unity Editor", u.unity_exe_exists ? u.unity_exe : "Missing"],
+    ["Project Path", u.project_exists ? u.unity_project_path : "Missing"],
+    ["Sandbox Scene", u.sandbox_scene_exists ? "Studio3D_VehicleSandbox.unity Ready" : "Not Yet Created"],
+    ["Staged Assets", u.staged_assets.join(", ") || "None"],
+  ].map(([k, v]) => `<div class="kv-row"><span class="kv-k">${esc(k)}</span><span>${esc(v)}</span></div>`).join("");
+  document.getElementById("unity-report-pre").textContent = JSON.stringify(u.last_verification_report, null, 2);
+};
+
+window.integrateUnity = async function (verify) {
+  const id = document.getElementById("u-asset-id").value.trim();
+  const out = document.getElementById("unity-action-out");
+  out.textContent = verify ? "Staging and launching Unity 6 batchmode verification..." : "Staging isolated Unity assets...";
+  try {
+    const res = await api(`/api/unity/integrate/${encodeURIComponent(id)}?verify=${verify}`, { method: "POST" });
+    out.textContent = JSON.stringify(res, null, 2);
+    loadUnityStatus();
+  } catch (err) {
+    out.textContent = `Error: ${err.message}`;
+  }
+};
+
+window.loadOpsTabs = async function () {
+  const [jobs, logs, errs] = await Promise.all([api("/api/jobs"), api("/api/logs"), api("/api/errors")]);
+  document.getElementById("jobs-table-wrap").innerHTML = `
+    <table>
+      <tr><th>Job ID</th><th>Type</th><th>Status</th><th>Created</th><th>Error / Result</th></tr>
+      ${jobs.jobs.map((j) => `
+        <tr>
+          <td>${esc(j.job_id)}</td>
+          <td>${esc(j.job_type)}</td>
+          <td><span class="badge ${j.status === "SUCCEEDED" ? "ok" : j.status === "FAILED" ? "err" : "warn"}">${esc(j.status)}</span></td>
+          <td>${esc(j.created_at)}</td>
+          <td>${esc(j.error_message || JSON.stringify(j.result_json || {}))}</td>
+        </tr>`).join("")}
+    </table>`;
+  document.getElementById("logs-pre").textContent = logs.lines.join("\n") || "(No logs yet)";
+  document.getElementById("errors-pre").textContent = JSON.stringify(errs, null, 2);
+};
+
+window.loadStorageAndBackups = async function () {
+  const [st, bk] = await Promise.all([api("/api/storage"), api("/api/backups")]);
+  document.getElementById("storage-box").innerHTML =
+    `<div class="kv-row"><span class="kv-k">Vault Disk Free</span><span>${st.disk_free_gb} / ${st.disk_total_gb} GB</span></div>` +
+    Object.entries(st.folders).map(([k, v]) =>
+      `<div class="kv-row"><span class="kv-k">${esc(k)}/</span><span>${v.mb} MB (${v.file_count} files)</span></div>`
+    ).join("");
+
+  document.getElementById("backups-list").innerHTML = bk.snapshots.map((s) => `
+    <div class="asset-item">
+      <div style="display:flex;justify-content:space-between;align-items:center">
+        <strong>${esc(s.name)}</strong>
+        <div class="btn-row" style="margin:0">
+          <button class="btn" onclick="verifyBackup('${esc(s.name)}')">Verify</button>
+          <button class="btn danger" onclick="restoreBackup('${esc(s.name)}')">Restore DB</button>
+        </div>
+      </div>
+      <div class="muted" style="font-size:11px;margin-top:4px">Label: ${esc(s.label)} | Files: ${s.file_count ?? "?"}</div>
+    </div>
+  `).join("") || `<div class="muted">No backup snapshots yet.</div>`;
+};
+
+window.cleanStaging = async function () {
+  const res = await api("/api/storage/clean-staging", { method: "POST" });
+  document.getElementById("staging-out").textContent = JSON.stringify(res, null, 2);
+  loadStorageAndBackups();
+};
+
+window.auditVault = async function () {
+  const out = document.getElementById("staging-out");
+  out.textContent = "Verifying SHA-256 checksums across all vault assets...";
+  const res = await api("/api/storage/audit", { method: "POST" });
+  out.textContent = JSON.stringify(res, null, 2);
+};
+
+window.reindexVault = async function () {
+  const out = document.getElementById("staging-out");
+  out.textContent = "Reindexing SQLite database from on-disk JSON sidecars...";
+  const res = await api("/api/storage/reindex", { method: "POST" });
+  out.textContent = JSON.stringify(res, null, 2);
+  loadHealthAndHome();
+};
+
+window.exportGithubCatalog = async function () {
+  const msg = document.getElementById("catalog-export-msg");
+  if (msg) msg.textContent = "Exporting sanitized 3D catalog into docs/ for GitHub Pages...";
+  const res = await api("/api/catalog/export", { method: "POST" });
+  if (msg) msg.textContent = `Exported ${res.asset_count} asset(s) to ${res.docs_dir}. Commit & push docs/ to update GitHub Pages.`;
+};
+
+window.createBackup = async function () {
+  const label = document.getElementById("bk-label").value.trim() || "dashboard";
+  await api(`/api/backups?label=${encodeURIComponent(label)}`, { method: "POST" });
+  loadStorageAndBackups();
+};
+
+window.verifyBackup = async function (name) {
+  const res = await api("/api/backups/verify", {
+    method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ snapshot_name: name }),
+  });
+  alert(`Snapshot ${res.snapshot} verified: ${res.verified}`);
+};
+
+window.restoreBackup = async function (name) {
+  if (!confirm(`Restore active SQLite DB from snapshot ${name}?`)) return;
+  const res = await api("/api/backups/restore", {
+    method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ snapshot_name: name }),
+  });
+  alert(`Restored DB from ${res.restored_from}`);
+  loadHealthAndHome();
+};
+
+window.loadConfigAndAI = async function () {
+  const [ai, cfg] = await Promise.all([api("/api/ai/backends"), api("/api/config")]);
+  document.getElementById("ai-backends-box").innerHTML =
+    `<div class="kv-row"><span class="kv-k">HF ZeroGPU Free Quota Remaining</span><span>${ai.hf_zerogpu_remaining_sec} / ${ai.hf_zerogpu_daily_limit_sec} sec today</span></div>` +
+    Object.entries(ai.backends).map(([name, info]) => `
+      <div class="kv-row">
+        <span><strong>${esc(name)}</strong> <span class="badge">${info.is_cloud ? "Cloud" : "Local"}</span> (${esc(info.license)})</span>
+        <span class="badge ${info.available ? "ok" : "warn"}">${info.available ? "Available" : "Unavailable"}</span>
+      </div>
+      <div class="muted" style="font-size:11px;margin-bottom:6px">${esc(info.reason)}</div>
+    `).join("");
+
+  document.getElementById("cfg-readonly").innerHTML = [
+    ["Vault Root", cfg.vault_root],
+    ["Blender Exe", cfg.blender_exe],
+    ["Unity Exe", cfg.unity_exe],
+    ["Allow Paid APIs", String(cfg.generation.allow_paid_apis)],
+  ].map(([k, v]) => `<div class="kv-row"><span class="kv-k">${esc(k)}</span><span>${esc(v)}</span></div>`).join("");
+
+  document.getElementById("cfg-log-level").value = cfg.log_level;
+  document.getElementById("cfg-hf-quota").value = cfg.generation.hf_zerogpu_daily_limit_sec;
+  document.getElementById("cfg-max-snaps").value = cfg.backup.max_snapshots_to_keep;
+  document.getElementById("cfg-offline-fallback").checked = cfg.generation.prefer_offline_fallback;
+};
+
+document.getElementById("cfg-form").addEventListener("submit", async (e) => {
+  e.preventDefault();
+  const payload = {
+    log_level: document.getElementById("cfg-log-level").value,
+    hf_zerogpu_daily_limit_sec: Number(document.getElementById("cfg-hf-quota").value),
+    max_snapshots_to_keep: Number(document.getElementById("cfg-max-snaps").value),
+    prefer_offline_fallback: document.getElementById("cfg-offline-fallback").checked,
+  };
+  await api("/api/config", {
+    method: "PATCH", headers: { "Content-Type": "application/json" }, body: JSON.stringify(payload),
+  });
+  document.getElementById("cfg-save-msg").textContent = "Configuration saved.";
+});
+
+window.refreshAll = async function () {
+  await loadHealthAndHome();
+};
+
+loadHealthAndHome();

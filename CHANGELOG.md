@@ -1,0 +1,130 @@
+# CHANGELOG
+
+All notable project milestones, architectural decisions, and phase completions are recorded in this file.
+
+---
+
+## [0.1.0] - 2026-12-07 — Phase 0 & Phase 1 (Discovery & Architecture)
+
+### Added
+- Completed read-only Phase 0 environment inspection and received Founder Gate **G0** approval.
+- Verified local toolchain capabilities: `Blender 5.3.0` (Cycles, FBX, glTF, Quadriflow, Smart UV, Bake), `Python 3.10.7` (`SQLite 3.37.2` + `FTS5`), `Unity 6000.3.29f1` (`AndroidPlayer`), `Git 2.55.0`, `Node.js v24.19.0`.
+- Authored Phase 1 foundational architecture & specification documentation:
+  - `PROJECT-CONTEXT.md`
+  - `SYSTEM-ARCHITECTURE.md`
+  - `ASSET-LIBRARY-SPECIFICATION.md`
+  - `DEVELOPMENT-ROADMAP.md`
+  - `DECISION-LOG.md`
+  - `TEST-REPORT.md`
+  - `CHANGELOG.md`
+
+### Decisions
+- **ADR-001 (G0 Approved):** Split storage so code/docs stay in workspace and permanent asset vault lives on `D:\3DAssetVault` (`189.73 GB` free).
+- **ADR-002 (G0 Approved):** Adopt a ₹0 Free-First Hybrid AI + Offline Blender Parametric generation architecture.
+- **ADR-003 to ADR-007 (Pending G1):** Proposed Modular Monolith in Python 3.10 + headless Blender 5.3, SQLite WAL + FTS5 + JSON sidecars, FBX + URP MaskMap primary Unity export, immutable `vNNN` versioning, and Phase 8 FastAPI/Three.js dashboard.
+
+---
+
+## [0.2.0] - 2026-12-07 — Phase 2 (System Foundation)
+
+### Added
+- Created Python `3.10.7` `.venv` and installed `studio3d` (`pydantic 2.14.4`, `pillow 12.3.0`, `pytest 9.2.0`).
+- Implemented core foundation under `src/studio3d/`:
+  - `core/config.py`, `core/exceptions.py`, `core/models.py`, `core/logging_setup.py`, `core/checksums.py`, `core/jobs.py`
+  - `registry/database.py` (SQLite WAL + FTS5 schema), `registry/storage.py` (atomic JSON + vault dirs), `registry/backup.py` (hot snapshot, SHA-256 verification, restore)
+  - `cli/main.py` (`studio3d init`, `health`, `backup create/verify`, `jobs list`)
+- Added `config/default_config.json`, `pyproject.toml`, `.gitignore`, and `tests/test_foundation.py` (`9/9` passing).
+- Initialized permanent vault at `D:\3DAssetVault` and verified database integrity.
+
+---
+
+## [0.3.0] - 2026-12-07 — Phase 3 (Permanent 3D Asset Library)
+
+### Added
+- Implemented `AssetLibrary` in `src/studio3d/registry/asset_library.py`:
+  - Unique ID minting (`<CATEGORY>-<SUBTYPE>-<6-DIGIT-SEQ>`) + immutable UUIDv4.
+  - Immutable `v001`/`v002` version directories with SHA-256 `manifest.json`, `asset.json`, `version.json`, and `qa_report.json` sidecars.
+  - Mandatory QA-pass gate before approval, audit event log, non-destructive `rollback_version`, and variation lineage (`create_variation`).
+  - Full-text & structured search (`asset_id`, FTS5 `query`, `category`, `subtype`, `project`, `version`, `lifecycle_state`, `status`).
+  - Checksum-verified `retrieve_asset` and safe multi-project `export_version_files`.
+- Added `studio3d asset {create, commit, qa, approve, rollback, search, retrieve, export, history}` CLI commands in `src/studio3d/cli/main.py`.
+- Added `tests/test_asset_library.py` (`14/14` total tests passing including multi-process save/close/reopen/search/export).
+
+---
+
+## [0.4.0] - 2026-12-07 — Phase 4 (Blender 5.3 Production Engine)
+
+### Added
+- Implemented Blender 5.3 headless worker scripts in `src/studio3d/blender_engine/scripts/`:
+  - `common.py`: GLB/FBX/OBJ import, scale & ground normalization, mesh cleanup, decimation, Smart UV unwrap, convex colliders, Cycles CPU PBR bake (Albedo, Roughness, Normal, AO, Metallic via Emission), 4-angle EEVEE turnaround previews, Unity FBX (`-Z` forward, `Y` up) + GLB export.
+  - `builders.py`: Reusable `bmesh` + Geometry Nodes parametric builders (`VEH:BIKE` commuter motorcycle with `Body_Frame`, `Steering_Fork_Handlebar`, `Wheel_Front`, `Wheel_Rear` and axle pivots; `PROP:DEFAULT`).
+  - `pipeline_worker.py`: Unified headless Blender runner emitting `blender_report.json`.
+- Implemented `BlenderRunner` (`src/studio3d/blender_engine/runner.py`) with `--python-exit-code 1` error surfacing, batch processing (`run_batch`), and automatic URP MaskMap packing (`src/studio3d/blender_engine/textures.py`).
+- Implemented `validate_blender_output` (`src/studio3d/qa/validators.py`) enforcing Android polygon/material/texture budgets, grounding, hierarchy, pivots, and file presence.
+- Fixed deterministic QA report ordering (`utc_now_iso` microsecond precision + `rowid DESC` tie-breaker).
+- Added `tests/test_blender_engine.py`; full suite verified (`17/17` passing).
+
+---
+
+## [0.5.0] - 2026-12-07 — Phase 5 (AI 3D Generation Engine)
+
+### Added
+- Implemented `src/studio3d/generation/`:
+  - `intake.py`: `AssetRequest`, `IntakeAnalysis`, image resolution inspection, single-photo hidden-surface disclosure (`is_exact_replica=False`), missing-view prompts, and method selection.
+  - `backends.py`: Pluggable backends separating local and cloud execution (`BlenderParametricBackend`, `ExternalImportBackend`, quota-tracked `HuggingFaceZeroGPUBackend`, optional `LocalTripoSRBackend`).
+  - `router.py`: `GenerationRouter` with automatic fallback chain and `allow_cloud` enforcement.
+- Implemented `ProductionPipeline` (`src/studio3d/core/pipeline.py`) orchestrating Intake -> Generation -> Blender 5.3 -> QA -> `AssetLibrary` immutable commit.
+- Added `studio3d generate {backends, analyze, produce}` CLI commands.
+- Added `tests/test_generation_router.py`; full test suite verified (`22/22` passing).
+
+---
+
+## [0.6.0] - 2026-12-07 — Phase 6 (First Complete Asset Workflow — Motorcycle)
+
+### Added
+- Implemented `UnityPackageExporter` in `src/studio3d/unity_bridge/packager.py` and `studio3d unity package` CLI command.
+- Added `tests/test_motorcycle_e2e.py` verifying all 18 production, close/reopen, retrieval, and Unity packaging steps (`23/23` tests passing).
+- Executed live production run registering permanent asset **`VEH-BIKE-000001`** (`v001`, `APPROVED`) in `D:\3DAssetVault` with 18 SHA-256 verified files, exported Unity 6 URP package to `D:\3DAssetVault\exports\NelloreExpress\VEH-BIKE-000001_v001`, and created verified backup snapshot `20261206_193641_372171_phase6_bike`.
+
+---
+
+## [0.7.0] - 2026-12-07 — Phase 7 (`NelloreExpress` Unity Integration)
+
+### Added
+- Audited `D:\NelloreGame` vehicle architecture (`VehicleController.cs`, `VehicleSpecProfile.cs`, `TrafficVehicleAgent.cs`, `PF_Motorbike.prefab`, `VehiclePhase4Builder.cs`, `AndroidOptimizationPhase10Builder.cs`) without modifying any existing game assets or scenes.
+- Implemented `UnityIntegrator` (`src/studio3d/unity_bridge/integrator.py`) and `studio3d unity integrate` CLI command.
+- Created isolated Unity integration (`Assets/_Project/Studio3D_Imported/VEH-BIKE-000001/` + `Assets/_Project/Editor/Studio3D/Studio3DVehicleIntegration.cs` + `Assets/_Project/Scenes/Testing/Studio3D_VehicleSandbox.unity`).
+- Verified in real Unity 6 (`6000.3.29f1`) batchmode (`Android` build target): `PF_VEH-BIKE-000001.prefab` compiled cleanly with URP Lit ASTC 6×6 textures, 3 LOD levels, unrotated wheel pivots, kinematic `Rigidbody` + `BoxCollider`, and passed 90-frame driving/steering/wheel-spin physics (`20.721m` moved, `overall_pass=true`).
+- Added `tests/test_unity_integration.py`; full suite verified (`24/24` passing).
+
+---
+
+## [0.8.0] - 2026-12-07 — Phase 8 (Permanent Control Dashboard)
+
+### Added
+- Installed `fastapi 0.162.5`, `uvicorn 0.54.0`, `python-multipart 0.0.32`, and `httpx 0.29.0` into `.venv`.
+- Implemented FastAPI control plane (`src/studio3d/web/app.py`) and browser dashboard UI (`src/studio3d/web/static/{index.html, styles.css, app.js}`) wiring all 20 required capabilities to real services, plus Three.js `.glb` preview with offline Blender turnaround PNG fallback.
+- Added `studio3d dashboard --host 127.0.0.1 --port 8765` CLI command.
+- Added `tests/test_dashboard.py` (`1/1` passing) alongside `24/24` core tests and verified live Uvicorn HTTP responses against `D:\3DAssetVault`.
+
+---
+
+## [0.9.0] - 2026-12-07 — Phase 9 (Expansion & Reliability)
+
+### Added
+- Expanded Blender 5.3 parametric/Geometry Nodes builders in `src/studio3d/blender_engine/scripts/builders.py` to support `VEH:SCOOTER`, `VEH:AUTO`, `VEH:CAR`, `VEH:BUS`, `VEH:TRUCK`, `BLD:HOUSE`, `ENV:ROAD`, `ENV:TREE`, `PROP:CHAIR`, `CHAR:NPC`, and `ANIM:WILD` alongside `VEH:BIKE` and `PROP:DEFAULT`.
+- Expanded Android budgets (`vehicle`, `building`, `environment`, `prop`, `character`, `animal`) in `config/default_config.json`, `src/studio3d/qa/validators.py`, `src/studio3d/blender_engine/runner.py`, and `src/studio3d/unity_bridge/packager.py`.
+- Implemented `AssetLibrary.audit_vault()` and `AssetLibrary.reindex_from_vault()` in `src/studio3d/registry/asset_library.py` for full SHA-256 vault auditing and SQLite disaster recovery from on-disk JSON sidecars.
+- Added `studio3d vault {audit, reindex}` CLI commands, `/api/storage/{audit, reindex}` endpoints, and UI category/audit controls.
+- Added `tests/test_expansion_and_reliability.py`; verified all **37/37** tests (`36` sandboxed + `1` dashboard E2E) and live vault audit/snapshot (`20261207_174128_827550_phase9_final`).
+
+---
+
+## [0.9.1] - 2026-12-07 — Visual Website, GitHub Pages Catalog & Git Repository Setup
+
+### Added
+- Implemented `export_static_catalog` (`src/studio3d/web/catalog_exporter.py`), `studio3d web export-catalog` CLI command, and `/api/catalog/export` + `/catalog/` static mount in the dashboard.
+- Exported live `docs/` GitHub Pages searchable 3D asset catalog containing `VEH-BIKE-000001` (`.glb` + 4 turnaround PNGs + sanitized `catalog.json`).
+- Added `Launch_Studio3D_Dashboard.bat` one-click launcher and comprehensive `README.md` with GitHub Pages publishing steps.
+- Added `tests/test_static_catalog.py` (`2/2` web/catalog tests passing).
+- Initialized Git repository on branch `main` with clean `.gitignore` excluding `.venv/`, `logs/`, and `.sqlite` artifacts.

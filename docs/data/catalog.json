@@ -1,0 +1,46 @@
+{
+  "generated_at": "2026-12-07T17:56:55.074176+00:00",
+  "asset_count": 1,
+  "assets": [
+    {
+      "asset_id": "VEH-BIKE-000001",
+      "asset_uuid": "01198d2b-cc8c-4621-bb01-6bdc449aaec5",
+      "name": "Nellore Commuter Motorcycle",
+      "description": "Indian 110cc commuter motorcycle for NelloreExpress traffic and player riding",
+      "category": "VEH",
+      "subtype": "BIKE",
+      "version_tag": "v001",
+      "lifecycle_state": "APPROVED",
+      "generation_method": "blender_parametric",
+      "source_license": "Custom-Original",
+      "target_platform": "Android",
+      "dimensions_m": {
+        "width_x_m": 0.7651,
+        "length_y_m": 2.05,
+        "height_z_m": 1.2874,
+        "min_z_m": 0.0
+      },
+      "polycount_lod0": 2020,
+      "polycount_lod1": 2020,
+      "polycount_lod2": 1126,
+      "tags": [
+        "commuter",
+        "motorcycle",
+        "nellore",
+        "vehicle"
+      ],
+      "projects": [
+        "NelloreExpress",
+        "NelloreGame"
+      ],
+      "glb": "assets/VEH-BIKE-000001/v001/VEH-BIKE-000001.glb",
+      "previews": [
+        "assets/VEH-BIKE-000001/v001/preview_front_3q.png",
+        "assets/VEH-BIKE-000001/v001/preview_rear_3q.png",
+        "assets/VEH-BIKE-000001/v001/preview_side.png",
+        "assets/VEH-BIKE-000001/v001/preview_top_3q.png"
+      ],
+      "updated_at": "2026-12-06T19:36:25.207591+00:00"
+    }
+  ]
+}

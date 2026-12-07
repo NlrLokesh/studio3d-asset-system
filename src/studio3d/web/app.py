@@ -1,0 +1,586 @@
+"""FastAPI application exposing verified Studio3D operations for the permanent control dashboard."""
+
+from __future__ import annotations
+
+import json
+import shutil
+import threading
+from concurrent.futures import ThreadPoolExecutor
+from pathlib import Path
+from typing import Any, Optional
+
+from fastapi import FastAPI, File, Form, HTTPException, Query, UploadFile
+from fastapi.responses import FileResponse, HTMLResponse
+from fastapi.staticfiles import StaticFiles
+from pydantic import BaseModel
+
+from studio3d.core.config import find_repo_root, load_config
+from studio3d.core.exceptions import Studio3DError
+from studio3d.core.jobs import JobManager
+from studio3d.core.logging_setup import configure_logging, get_logger
+from studio3d.core.models import JobStatus, LifecycleState, StudioConfig
+from studio3d.core.pipeline import ProductionPipeline
+from studio3d.generation.backends import HuggingFaceZeroGPUBackend
+from studio3d.generation.intake import AssetRequest
+from studio3d.generation.router import GenerationRouter
+from studio3d.registry.asset_library import AssetLibrary
+from studio3d.registry.backup import BackupManager
+from studio3d.registry.database import DatabaseManager
+from studio3d.registry.storage import VaultStorage
+from studio3d.unity_bridge.integrator import UnityIntegrator
+from studio3d.unity_bridge.packager import UnityPackageExporter
+from studio3d.web.catalog_exporter import export_static_catalog
+
+logger = get_logger("web")
+
+STATIC_DIR = Path(__file__).resolve().parent / "static"
+
+
+class RollbackBody(BaseModel):
+    version_tag: str
+    reason: str = ""
+
+
+class ExportBody(BaseModel):
+    project_name: str = "NelloreExpress"
+    version_tag: Optional[str] = None
+    dest_dir: Optional[str] = None
+
+
+class BackupActionBody(BaseModel):
+    snapshot_name: str
+
+
+class ConfigPatchBody(BaseModel):
+    log_level: Optional[str] = None
+    prefer_offline_fallback: Optional[bool] = None
+    hf_zerogpu_daily_limit_sec: Optional[int] = None
+    max_snapshots_to_keep: Optional[int] = None
+
+
+def _dir_size_bytes(path: Path) -> tuple[int, int]:
+    if not path.exists():
+        return 0, 0
+    total = 0
+    count = 0
+    for item in path.rglob("*"):
+        if item.is_file():
+            total += item.stat().st_size
+            count += 1
+    return total, count
+
+
+def create_app(
+    config_path: Optional[Path] = None,
+    config_override: Optional[StudioConfig] = None,
+) -> FastAPI:
+    """Create a FastAPI app wired strictly to real Studio3D services."""
+    cfg_state: dict[str, Any] = {
+        "config_path": config_path,
+        "cfg": config_override or load_config(config_path),
+    }
+
+    def _get_cfg() -> StudioConfig:
+        return cfg_state["cfg"]
+
+    def _services() -> tuple[StudioConfig, VaultStorage, DatabaseManager, AssetLibrary, JobManager, BackupManager]:
+        cfg = _get_cfg()
+        storage = VaultStorage(cfg.vault_root)
+        storage.initialize_vault()
+        db = DatabaseManager(storage.db_path)
+        if not storage.db_path.is_file():
+            db.initialize()
+        lib = AssetLibrary(storage, db)
+        jm = JobManager(db)
+        bm = BackupManager(storage, db, max_snapshots=cfg.backup.max_snapshots_to_keep)
+        return cfg, storage, db, lib, jm, bm
+
+    cfg0 = _get_cfg()
+    configure_logging(cfg0.log_dir, cfg0.log_level, console=False)
+    VaultStorage(cfg0.vault_root).initialize_vault()
+    DatabaseManager(VaultStorage(cfg0.vault_root).db_path).initialize()
+
+    # Single-worker executor protects 16 GB RAM from concurrent Blender/Unity runs.
+    executor = ThreadPoolExecutor(max_workers=1, thread_name_prefix="studio3d-worker")
+    state_lock = threading.Lock()
+
+    app = FastAPI(title="Studio3D Production Control Dashboard", version="0.9.1")
+    if STATIC_DIR.is_dir():
+        app.mount("/static", StaticFiles(directory=str(STATIC_DIR)), name="static")
+    docs_dir = find_repo_root() / "docs"
+    if docs_dir.is_dir():
+        app.mount("/catalog", StaticFiles(directory=str(docs_dir), html=True), name="catalog")
+
+    @app.get("/", response_class=HTMLResponse)
+    def index() -> str:
+        html_file = STATIC_DIR / "index.html"
+        if not html_file.is_file():
+            raise HTTPException(status_code=404, detail="Dashboard UI assets missing")
+        return html_file.read_text(encoding="utf-8")
+
+    @app.get("/api/health")
+    def api_health() -> dict[str, Any]:
+        cfg, storage, db, lib, jm, _ = _services()
+        db_ok = db.integrity_check()
+        free_gb = round(shutil.disk_usage(cfg.vault_root).free / (1024**3), 2) if cfg.vault_root.exists() else None
+        all_assets = lib.search_assets(status=None, limit=1000)
+        approved_assets = [a for a in all_assets if a.approved_version]
+        jobs = jm.list_jobs(limit=200)
+        return {
+            "status": "healthy" if db_ok else "degraded",
+            "project_name": cfg.project_name,
+            "vault_root": str(cfg.vault_root),
+            "vault_free_gb": free_gb,
+            "db_integrity_ok": db_ok,
+            "blender_exists": cfg.blender_exe.is_file(),
+            "unity_exists": cfg.unity_exe.is_file(),
+            "unity_project_exists": cfg.unity_project_path.exists(),
+            "allow_paid_apis": cfg.generation.allow_paid_apis,
+            "counts": {
+                "total_assets": len(all_assets),
+                "approved_assets": len(approved_assets),
+                "total_jobs": len(jobs),
+                "running_jobs": sum(1 for j in jobs if j.status == JobStatus.RUNNING),
+                "failed_jobs": sum(1 for j in jobs if j.status == JobStatus.FAILED),
+            },
+        }
+
+    @app.get("/api/ai/backends")
+    def api_ai_backends() -> dict[str, Any]:
+        cfg, *_ = _services()
+        router = GenerationRouter(cfg)
+        hf = HuggingFaceZeroGPUBackend()
+        return {
+            "backends": router.list_backend_status(),
+            "hf_zerogpu_remaining_sec": hf.get_remaining_quota_sec(cfg),
+            "hf_zerogpu_daily_limit_sec": cfg.generation.hf_zerogpu_daily_limit_sec,
+            "allow_paid_apis": cfg.generation.allow_paid_apis,
+        }
+
+    @app.post("/api/generate/analyze")
+    async def api_generate_analyze(
+        category: str = Form(...),
+        subtype: str = Form(...),
+        name: str = Form(...),
+        description: str = Form(""),
+        view_angles: str = Form(""),
+        target_length_m: Optional[float] = Form(None),
+        allow_cloud: bool = Form(True),
+        preferred_backend: Optional[str] = Form(None),
+        images: list[UploadFile] = File(default=[]),
+        external_model: Optional[UploadFile] = File(default=None),
+    ) -> dict[str, Any]:
+        cfg, storage, *_ = _services()
+        temp_dir = storage.allocate_job_staging("WEB-ANALYZE-TMP")
+        saved_imgs: list[Path] = []
+        for idx, img in enumerate(images):
+            if not img.filename:
+                continue
+            dst = temp_dir / f"ref_{idx}_{Path(img.filename).name}"
+            dst.write_bytes(await img.read())
+            saved_imgs.append(dst)
+
+        ext_path: Optional[Path] = None
+        if external_model is not None and external_model.filename:
+            ext_path = temp_dir / Path(external_model.filename).name
+            ext_path.write_bytes(await external_model.read())
+
+        views = [v.strip() for v in view_angles.split(",") if v.strip()]
+        req = AssetRequest(
+            category=category,
+            subtype=subtype,
+            name=name,
+            description=description,
+            reference_images=saved_imgs,
+            view_angles=views,
+            external_model_path=ext_path,
+            preferred_backend=preferred_backend or None,
+            allow_cloud=allow_cloud,
+            target_length_m=target_length_m,
+        )
+        analysis = GenerationRouter(cfg).analyze(req)
+        return analysis.model_dump(mode="json")
+
+    @app.post("/api/generate/produce")
+    async def api_generate_produce(
+        category: str = Form(...),
+        subtype: str = Form(...),
+        name: str = Form(...),
+        description: str = Form(""),
+        view_angles: str = Form(""),
+        tags: str = Form(""),
+        target_length_m: Optional[float] = Form(None),
+        allow_cloud: bool = Form(True),
+        preferred_backend: Optional[str] = Form(None),
+        bake_resolution: int = Form(512),
+        bake_samples: int = Form(8),
+        preview_size: int = Form(512),
+        background: bool = Form(True),
+        images: list[UploadFile] = File(default=[]),
+        external_model: Optional[UploadFile] = File(default=None),
+    ) -> dict[str, Any]:
+        cfg, storage, *_ = _services()
+        intake_dir = storage.allocate_job_staging(f"WEB-INTAKE-{threading.get_ident()}")
+        saved_imgs: list[Path] = []
+        for idx, img in enumerate(images):
+            if not img.filename:
+                continue
+            dst = intake_dir / f"ref_{idx}_{Path(img.filename).name}"
+            dst.write_bytes(await img.read())
+            saved_imgs.append(dst)
+
+        ext_path: Optional[Path] = None
+        if external_model is not None and external_model.filename:
+            ext_path = intake_dir / Path(external_model.filename).name
+            ext_path.write_bytes(await external_model.read())
+
+        req = AssetRequest(
+            category=category,
+            subtype=subtype,
+            name=name,
+            description=description,
+            reference_images=saved_imgs,
+            view_angles=[v.strip() for v in view_angles.split(",") if v.strip()],
+            tags=[t.strip() for t in tags.split(",") if t.strip()],
+            external_model_path=ext_path,
+            preferred_backend=preferred_backend or None,
+            allow_cloud=allow_cloud,
+            target_length_m=target_length_m,
+        )
+        pipeline = ProductionPipeline(cfg)
+
+        if not background:
+            try:
+                res = pipeline.produce_asset(
+                    req,
+                    bake_resolution=bake_resolution,
+                    bake_samples=bake_samples,
+                    preview_size=preview_size,
+                )
+                return {"mode": "sync", "result": res}
+            except Studio3DError as exc:
+                raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+        def _bg_run() -> None:
+            try:
+                pipeline.produce_asset(
+                    req,
+                    bake_resolution=bake_resolution,
+                    bake_samples=bake_samples,
+                    preview_size=preview_size,
+                )
+            except Exception as exc:
+                logger.error("Background production failed: %s", exc)
+
+        executor.submit(_bg_run)
+        return {
+            "mode": "queued",
+            "message": "Asset production queued on local worker. Monitor Job Queue for live status.",
+        }
+
+    @app.get("/api/assets")
+    def api_list_assets(
+        query: Optional[str] = Query(None),
+        asset_id: Optional[str] = Query(None),
+        category: Optional[str] = Query(None),
+        subtype: Optional[str] = Query(None),
+        project: Optional[str] = Query(None),
+        version: Optional[str] = Query(None),
+        state: Optional[str] = Query(None),
+        status: Optional[str] = Query("ACTIVE"),
+    ) -> dict[str, Any]:
+        _, _, _, lib, _, _ = _services()
+        lc = LifecycleState(state) if state else None
+        rows = lib.search_assets(
+            query=query or None,
+            asset_id=asset_id or None,
+            category=category or None,
+            subtype=subtype or None,
+            project=project or None,
+            version=version or None,
+            lifecycle_state=lc,
+            status=status or None,
+            limit=200,
+        )
+        return {"count": len(rows), "assets": [r.model_dump() for r in rows]}
+
+    @app.get("/api/assets/{asset_id}")
+    def api_asset_detail(asset_id: str, version: Optional[str] = Query(None)) -> dict[str, Any]:
+        _, _, _, lib, _, _ = _services()
+        try:
+            bundle = lib.retrieve_asset(asset_id, version_tag=version, verify_checksums=True)
+            versions = [v.model_dump() for v in lib.list_versions(asset_id)]
+            history = lib.get_history(asset_id)
+        except Studio3DError as exc:
+            raise HTTPException(status_code=404, detail=str(exc)) from exc
+
+        qa_path = Path(bundle["version_dir"]) / "qa_report.json"
+        qa_report = VaultStorage.read_json(qa_path) if qa_path.is_file() else None
+        return {
+            **bundle,
+            "versions": versions,
+            "history": history,
+            "qa_report": qa_report,
+            "checksums_verified": True,
+        }
+
+    @app.get("/api/assets/{asset_id}/versions/{version_tag}/file")
+    def api_asset_file(asset_id: str, version_tag: str, rel_path: str = Query(...)) -> FileResponse:
+        _, storage, _, lib, _, _ = _services()
+        try:
+            ver = lib.get_version(asset_id, version_tag)
+        except Studio3DError as exc:
+            raise HTTPException(status_code=404, detail=str(exc)) from exc
+
+        ver_dir = storage.resolve_safe_path(ver.vault_rel_path).resolve()
+        target = (ver_dir / rel_path).resolve()
+        try:
+            target.relative_to(ver_dir)
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail="Invalid relative file path") from exc
+        if not target.is_file():
+            raise HTTPException(status_code=404, detail="File not found")
+        return FileResponse(path=target, filename=target.name)
+
+    @app.post("/api/assets/{asset_id}/rollback")
+    def api_asset_rollback(asset_id: str, body: RollbackBody) -> dict[str, Any]:
+        _, _, _, lib, _, _ = _services()
+        try:
+            rec = lib.rollback_version(asset_id, body.version_tag, reason=body.reason)
+            return rec.model_dump()
+        except Studio3DError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+    @app.get("/api/compare")
+    def api_compare(
+        left_id: str = Query(...),
+        right_id: str = Query(...),
+        left_ver: Optional[str] = Query(None),
+        right_ver: Optional[str] = Query(None),
+    ) -> dict[str, Any]:
+        _, _, _, lib, _, _ = _services()
+        try:
+            left = lib.retrieve_asset(left_id, version_tag=left_ver, verify_checksums=True)
+            right = lib.retrieve_asset(right_id, version_tag=right_ver, verify_checksums=True)
+            return {"left": left, "right": right}
+        except Studio3DError as exc:
+            raise HTTPException(status_code=404, detail=str(exc)) from exc
+
+    @app.post("/api/assets/{asset_id}/unity-package")
+    def api_export_unity_package(asset_id: str, body: ExportBody) -> dict[str, Any]:
+        _, storage, _, lib, _, _ = _services()
+        try:
+            bundle = lib.retrieve_asset(asset_id, version_tag=body.version_tag, verify_checksums=True)
+            ver_tag = bundle["version"]["version_tag"]
+            dest = (
+                Path(body.dest_dir)
+                if body.dest_dir
+                else (storage.exports_dir / body.project_name / f"{asset_id.upper()}_{ver_tag}")
+            )
+            manifest = UnityPackageExporter(lib).export_unity_package(
+                asset_id=asset_id,
+                dest_dir=dest,
+                project_name=body.project_name,
+                version_tag=ver_tag,
+            )
+            return {"status": "ok", "package_dir": str(dest), "manifest": str(manifest)}
+        except Studio3DError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+    @app.get("/api/unity/status")
+    def api_unity_status() -> dict[str, Any]:
+        cfg, *_ = _services()
+        proj = cfg.unity_project_path
+        imported_root = proj / "Assets" / "_Project" / "Studio3D_Imported"
+        staged_assets = (
+            sorted([p.name for p in imported_root.iterdir() if p.is_dir()])
+            if imported_root.is_dir()
+            else []
+        )
+        report_file = proj / "Builds" / "Studio3D_Integration_Report.json"
+        last_report = json.loads(report_file.read_text(encoding="utf-8")) if report_file.is_file() else None
+        return {
+            "unity_exe": str(cfg.unity_exe),
+            "unity_exe_exists": cfg.unity_exe.is_file(),
+            "unity_project_path": str(proj),
+            "project_exists": proj.is_dir(),
+            "staged_assets": staged_assets,
+            "sandbox_scene_exists": (proj / "Assets" / "_Project" / "Scenes" / "Testing" / "Studio3D_VehicleSandbox.unity").is_file(),
+            "last_verification_report": last_report,
+        }
+
+    @app.post("/api/unity/integrate/{asset_id}")
+    def api_unity_integrate(asset_id: str, verify: bool = Query(False)) -> dict[str, Any]:
+        cfg, _, _, lib, _, _ = _services()
+        integrator = UnityIntegrator(cfg, lib)
+        try:
+            staged = integrator.stage_isolated_integration(asset_id=asset_id)
+            verification = integrator.run_sandbox_verification() if verify else None
+            return {
+                "status": "ok",
+                "staged": {k: str(v) for k, v in staged.items()},
+                "verification": verification,
+            }
+        except Studio3DError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+    @app.get("/api/jobs")
+    def api_jobs(limit: int = Query(50, ge=1, le=500)) -> dict[str, Any]:
+        _, _, _, _, jm, _ = _services()
+        return {"jobs": [j.model_dump() for j in jm.list_jobs(limit=limit)]}
+
+    @app.get("/api/logs")
+    def api_logs(lines: int = Query(150, ge=1, le=1000)) -> dict[str, Any]:
+        cfg, *_ = _services()
+        log_file = cfg.log_dir / "studio3d.log"
+        if not log_file.is_file():
+            return {"log_file": str(log_file), "lines": []}
+        all_lines = log_file.read_text(encoding="utf-8", errors="replace").splitlines()
+        return {"log_file": str(log_file), "lines": all_lines[-lines:]}
+
+    @app.get("/api/errors")
+    def api_errors() -> dict[str, Any]:
+        cfg, _, db, _, jm, _ = _services()
+        failed_jobs = [j.model_dump() for j in jm.list_jobs(limit=100, status=JobStatus.FAILED)]
+        conn = db.connect()
+        try:
+            qa_failed = [
+                dict(r)
+                for r in conn.execute(
+                    """
+                    SELECT a.asset_id, av.version_tag, av.created_at, av.change_notes
+                    FROM asset_versions av
+                    JOIN assets a ON a.asset_uuid = av.asset_uuid
+                    WHERE av.lifecycle_state = 'QA_FAILED'
+                    ORDER BY av.created_at DESC LIMIT 50
+                    """
+                ).fetchall()
+            ]
+        finally:
+            conn.close()
+        log_file = cfg.log_dir / "studio3d.log"
+        log_errors: list[str] = []
+        if log_file.is_file():
+            log_errors = [
+                ln for ln in log_file.read_text(encoding="utf-8", errors="replace").splitlines() if "ERROR" in ln
+            ][-50:]
+        return {
+            "failed_jobs": failed_jobs,
+            "qa_failed_versions": qa_failed,
+            "log_errors": log_errors,
+        }
+
+    @app.get("/api/storage")
+    def api_storage() -> dict[str, Any]:
+        cfg, storage, *_ = _services()
+        usage = shutil.disk_usage(cfg.vault_root) if cfg.vault_root.exists() else None
+        folders: dict[str, Any] = {}
+        for name in ("assets", "exports", "backups", "staging", "db"):
+            b, cnt = _dir_size_bytes(cfg.vault_root / name)
+            folders[name] = {"bytes": b, "mb": round(b / (1024**2), 2), "file_count": cnt}
+        return {
+            "vault_root": str(cfg.vault_root),
+            "disk_total_gb": round(usage.total / (1024**3), 2) if usage else None,
+            "disk_free_gb": round(usage.free / (1024**3), 2) if usage else None,
+            "folders": folders,
+        }
+
+    @app.post("/api/storage/clean-staging")
+    def api_clean_staging() -> dict[str, Any]:
+        _, storage, *_ = _services()
+        removed = 0
+        if storage.staging_dir.is_dir():
+            for child in list(storage.staging_dir.iterdir()):
+                if child.is_dir():
+                    shutil.rmtree(child, ignore_errors=True)
+                    removed += 1
+        return {"status": "ok", "cleaned_staging_dirs": removed}
+
+    @app.post("/api/storage/audit")
+    def api_audit_vault() -> dict[str, Any]:
+        _, _, _, lib, _, _ = _services()
+        return lib.audit_vault()
+
+    @app.post("/api/storage/reindex")
+    def api_reindex_vault() -> dict[str, Any]:
+        _, _, _, lib, _, _ = _services()
+        return {"status": "ok", **lib.reindex_from_vault()}
+
+    @app.post("/api/catalog/export")
+    def api_export_static_catalog(dest_dir: Optional[str] = Query(None)) -> dict[str, Any]:
+        _, _, _, lib, _, _ = _services()
+        target = Path(dest_dir) if dest_dir else (find_repo_root() / "docs")
+        res = export_static_catalog(lib, target)
+        return {"status": "ok", **res}
+
+    @app.get("/api/backups")
+    def api_list_backups() -> dict[str, Any]:
+        _, storage, *_ = _services()
+        snaps: list[dict[str, Any]] = []
+        if storage.backups_dir.is_dir():
+            for d in sorted(storage.backups_dir.iterdir(), key=lambda p: p.name, reverse=True):
+                if d.is_dir():
+                    manifest_p = d / "backup_manifest.json"
+                    meta = VaultStorage.read_json(manifest_p) if manifest_p.is_file() else {}
+                    snaps.append(
+                        {
+                            "name": d.name,
+                            "path": str(d),
+                            "created_at": meta.get("created_at"),
+                            "label": meta.get("label"),
+                            "file_count": meta.get("file_count"),
+                        }
+                    )
+        return {"snapshots": snaps}
+
+    @app.post("/api/backups")
+    def api_create_backup(label: str = Query("dashboard")) -> dict[str, Any]:
+        _, _, _, _, _, bm = _services()
+        snap = bm.create_snapshot(label=label)
+        verified = bm.verify_snapshot(snap)
+        return {"status": "ok", "name": snap.name, "path": str(snap), "verified": verified}
+
+    @app.post("/api/backups/verify")
+    def api_verify_backup(body: BackupActionBody) -> dict[str, Any]:
+        _, storage, _, _, _, bm = _services()
+        snap_dir = storage.resolve_safe_path(Path("backups") / body.snapshot_name)
+        try:
+            ok = bm.verify_snapshot(snap_dir)
+            return {"status": "ok", "snapshot": body.snapshot_name, "verified": ok}
+        except Studio3DError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+    @app.post("/api/backups/restore")
+    def api_restore_backup(body: BackupActionBody) -> dict[str, Any]:
+        _, storage, _, _, _, bm = _services()
+        snap_dir = storage.resolve_safe_path(Path("backups") / body.snapshot_name)
+        try:
+            bm.restore_database(snap_dir, verify_first=True)
+            return {"status": "ok", "restored_from": body.snapshot_name}
+        except Studio3DError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+    @app.get("/api/config")
+    def api_get_config() -> dict[str, Any]:
+        return _get_cfg().model_dump(mode="json")
+
+    @app.patch("/api/config")
+    def api_patch_config(body: ConfigPatchBody) -> dict[str, Any]:
+        with state_lock:
+            cfg = _get_cfg()
+            if body.log_level is not None:
+                cfg.log_level = body.log_level.upper()
+                configure_logging(cfg.log_dir, cfg.log_level, console=False)
+            if body.prefer_offline_fallback is not None:
+                cfg.generation.prefer_offline_fallback = body.prefer_offline_fallback
+            if body.hf_zerogpu_daily_limit_sec is not None and body.hf_zerogpu_daily_limit_sec >= 0:
+                cfg.generation.hf_zerogpu_daily_limit_sec = body.hf_zerogpu_daily_limit_sec
+            if body.max_snapshots_to_keep is not None and body.max_snapshots_to_keep >= 1:
+                cfg.backup.max_snapshots_to_keep = body.max_snapshots_to_keep
+
+            target_cfg = cfg_state["config_path"] or (find_repo_root() / "config" / "default_config.json")
+            if Path(target_cfg).is_file():
+                VaultStorage.write_json_atomic(Path(target_cfg), cfg.model_dump(mode="json"))
+            return cfg.model_dump(mode="json")
+
+    return app

@@ -1,0 +1,50 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Studio3D — Visual 3D Asset Library</title>
+  <link rel="stylesheet" href="./styles.css" />
+</head>
+<body>
+  <header class="topbar">
+    <div class="brand">
+      <div class="badge-logo">3D</div>
+      <div>
+        <h1>Studio3D Asset Catalog</h1>
+        <p>Permanent, Searchable, Game-Ready 3D Production Library</p>
+      </div>
+    </div>
+    <div class="meta-pill" id="catalog-meta">Loading catalog...</div>
+  </header>
+
+  <section class="toolbar">
+    <input id="q-search" type="search" placeholder="Search by ID (VEH-BIKE-000001), name, tags, project..." />
+    <select id="q-cat">
+      <option value="">All Categories</option>
+    </select>
+    <select id="q-proj">
+      <option value="">All Projects</option>
+    </select>
+    <button id="q-reset" class="btn">Reset</button>
+  </section>
+
+  <main class="layout">
+    <section class="cards-pane">
+      <div class="pane-head">
+        <h2>Assets (<span id="shown-count">0</span>)</h2>
+      </div>
+      <div id="asset-grid" class="asset-grid"></div>
+    </section>
+
+    <aside class="inspector-pane" id="inspector">
+      <div class="empty-msg" id="inspector-empty">
+        Select any 3D asset card to inspect its interactive 3D preview, turnaround renders, polycounts, dimensions, and version metadata.
+      </div>
+      <div id="inspector-body" style="display:none"></div>
+    </aside>
+  </main>
+
+  <script type="module" src="./catalog.js"></script>
+</body>
+</html>

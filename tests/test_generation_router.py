@@ -1,0 +1,204 @@
+"""Tests for Phase 5 AI 3D Generation Engine, Intake Analysis, and Fallback Routing."""
+
+from __future__ import annotations
+
+import json
+import subprocess
+import sys
+from pathlib import Path
+
+from PIL import Image
+
+from studio3d.core.config import load_config
+from studio3d.core.pipeline import ProductionPipeline
+from studio3d.generation.backends import (
+    BlenderParametricBackend,
+    ExternalImportBackend,
+    HuggingFaceZeroGPUBackend,
+    LocalTripoSRBackend,
+)
+from studio3d.generation.intake import AssetRequest
+from studio3d.generation.router import GenerationRouter
+
+
+def _make_png(path: Path, size: tuple[int, int] = (512, 512)) -> Path:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    Image.new("RGB", size, color=(180, 40, 40)).save(path)
+    return path
+
+
+def test_single_image_discloses_missing_views_and_approximate_nature(tmp_path: Path) -> None:
+    cfg = load_config(overrides={"vault_root": str(tmp_path / "vault"), "log_dir": str(tmp_path / "logs")})
+    router = GenerationRouter(cfg)
+    img = _make_png(tmp_path / "side.png", (640, 480))
+
+    analysis = router.analyze(
+        AssetRequest(
+            category="VEH",
+            subtype="BIKE",
+            name="Red Commuter Bike",
+            reference_images=[img],
+            view_angles=["side"],
+        )
+    )
+    assert analysis.is_valid is True
+    assert analysis.is_exact_replica is False
+    assert "front_3q" in analysis.missing_views
+    assert "rear_3q" in analysis.missing_views
+    assert any("Single reference photo cannot reveal hidden surfaces" in a for a in analysis.reconstruction_assumptions)
+    assert analysis.recommended_backend == "blender_parametric"
+
+
+def test_multi_view_analysis_and_low_res_warning(tmp_path: Path) -> None:
+    cfg = load_config(overrides={"vault_root": str(tmp_path / "vault"), "log_dir": str(tmp_path / "logs")})
+    router = GenerationRouter(cfg)
+    imgs = [
+        _make_png(tmp_path / "v1.png", (128, 128)),
+        _make_png(tmp_path / "v2.png", (512, 512)),
+        _make_png(tmp_path / "v3.png", (512, 512)),
+    ]
+
+    analysis = router.analyze(
+        AssetRequest(
+            category="PROP",
+            subtype="CHAIR",
+            name="Cafe Chair",
+            reference_images=imgs,
+            view_angles=["front", "side", "back"],
+        )
+    )
+    assert analysis.is_valid is True
+    assert analysis.missing_views == []
+    assert any("Low-resolution" in w for w in analysis.warnings)
+
+
+def test_hf_zerogpu_quota_and_automatic_fallback(tmp_path: Path) -> None:
+    cfg = load_config(
+        overrides={
+            "vault_root": str(tmp_path / "vault"),
+            "log_dir": str(tmp_path / "logs"),
+            "generation": {
+                "prefer_offline_fallback": True,
+                "allow_paid_apis": False,
+                "hf_zerogpu_daily_limit_sec": 60,
+            },
+        }
+    )
+    img = _make_png(tmp_path / "chair.png")
+    fake_glb = tmp_path / "space_out.glb"
+    fake_glb.write_bytes(b"glTF-FAKE-PAYLOAD")
+
+    class _FakeClient:
+        def __init__(self, _space: str) -> None:
+            pass
+
+        def predict(self, _img: str) -> str:
+            return str(fake_glb)
+
+    hf = HuggingFaceZeroGPUBackend(estimated_sec_per_call=60, client_factory=_FakeClient)
+    router = GenerationRouter(
+        cfg,
+        backends=[BlenderParametricBackend(), ExternalImportBackend(), hf, LocalTripoSRBackend()],
+    )
+
+    # First call uses free ZeroGPU cloud quota (60s of 60s)
+    req = AssetRequest(category="PROP", subtype="CHAIR", name="Wooden Chair", reference_images=[img])
+    _, res1 = router.generate(req, tmp_path / "s1")
+    assert res1.backend_name == "hf_zerogpu"
+    assert res1.is_cloud is True
+    assert hf.get_remaining_quota_sec(cfg) == 0
+
+    # Second call automatically falls back to offline blender_parametric once daily quota hits 0
+    _, res2 = router.generate(req, tmp_path / "s2")
+    assert res2.backend_name == "blender_parametric"
+    assert res2.is_cloud is False
+
+    # Offline mode skips cloud even if quota were available
+    req_offline = AssetRequest(
+        category="PROP",
+        subtype="CHAIR",
+        name="Offline Chair",
+        reference_images=[img],
+        allow_cloud=False,
+    )
+    _, res3 = router.generate(req_offline, tmp_path / "s3")
+    assert res3.backend_name == "blender_parametric"
+
+
+def test_external_import_backend_feeds_pipeline_with_real_blender(tmp_path: Path) -> None:
+    cfg = load_config(overrides={"vault_root": str(tmp_path / "vault"), "log_dir": str(tmp_path / "logs")})
+    pipeline = ProductionPipeline(cfg)
+
+    # First produce a real parametric prop GLB to act as a stand-in TRELLIS.2 web export.
+    p1 = pipeline.produce_asset(
+        AssetRequest(
+            category="PROP",
+            subtype="CRATE",
+            name="Seed Crate",
+            description="Wooden street crate",
+            tags=["crate", "prop"],
+        ),
+        bake_resolution=128,
+        bake_samples=4,
+        preview_size=128,
+    )
+    assert p1["qa_pass"] is True
+    bundle1 = pipeline.library.retrieve_asset(p1["asset_id"])
+    glb_file = next(Path(f["abs_path"]) for f in bundle1["files"] if f["role"] == "glb")
+
+    # Now ingest that GLB through external_import backend -> Blender cleanup/bake/LOD/QA -> register
+    p2 = pipeline.produce_asset(
+        AssetRequest(
+            category="PROP",
+            subtype="CRATE",
+            name="Imported Space Crate",
+            description="Crate imported from external TRELLIS.2 GLB",
+            external_model_path=glb_file,
+            external_model_source="TRELLIS.2",
+            external_model_license="MIT",
+            target_length_m=1.1,
+            tags=["imported", "trellis"],
+        ),
+        bake_resolution=128,
+        bake_samples=4,
+        preview_size=128,
+    )
+    assert p2["backend_used"] == "external_import"
+    assert p2["qa_pass"] is True
+    assert p2["lifecycle_state"] == "APPROVED"
+
+
+def test_cli_generate_backends_and_analyze(tmp_path: Path) -> None:
+    cfg_path = tmp_path / "cfg.json"
+    cfg_path.write_text(
+        json.dumps({"vault_root": str(tmp_path / "vault"), "log_dir": str(tmp_path / "logs")}),
+        encoding="utf-8",
+    )
+    img = _make_png(tmp_path / "bike.png")
+
+    b_proc = subprocess.run(
+        [sys.executable, "-m", "studio3d.cli.main", "--config", str(cfg_path), "generate", "backends"],
+        capture_output=True,
+        text=True,
+        check=True,
+    )
+    backends = json.loads(b_proc.stdout)
+    assert backends["blender_parametric"]["available"] is True
+    assert backends["external_import"]["available"] is True
+    assert backends["blender_parametric"]["is_cloud"] is False
+    assert backends["hf_zerogpu"]["is_cloud"] is True
+
+    a_proc = subprocess.run(
+        [
+            sys.executable, "-m", "studio3d.cli.main", "--config", str(cfg_path),
+            "generate", "analyze",
+            "--category", "VEH", "--subtype", "BIKE", "--name", "Test Bike",
+            "--image", str(img), "--views", "side",
+        ],
+        capture_output=True,
+        text=True,
+        check=True,
+    )
+    analysis = json.loads(a_proc.stdout)
+    assert analysis["is_exact_replica"] is False
+    assert analysis["recommended_backend"] == "blender_parametric"

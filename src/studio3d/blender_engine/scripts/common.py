@@ -1,0 +1,436 @@
+"""Shared Blender 5.3 headless mesh, UV, baking, LOD, collider, and export helpers.
+
+Runs inside Blender's bundled Python (3.13) -- standard library + bpy/bmesh/mathutils only.
+"""
+
+from __future__ import annotations
+
+import math
+import os
+from pathlib import Path
+from typing import Any
+
+import bmesh
+import bpy
+from mathutils import Vector
+
+
+def reset_scene() -> None:
+    """Reset Blender to an empty factory scene."""
+    bpy.ops.wm.read_factory_settings(use_empty=True)
+
+
+def get_mesh_objects(objects: list[bpy.types.Object] | None = None) -> list[bpy.types.Object]:
+    """Return all MESH objects in the provided list or the active scene."""
+    pool = objects if objects is not None else list(bpy.context.scene.objects)
+    return [obj for obj in pool if obj.type == "MESH"]
+
+
+def import_model(filepath: str) -> list[bpy.types.Object]:
+    """Import GLB, GLTF, FBX, or OBJ and return newly created objects."""
+    ext = Path(filepath).suffix.lower()
+    before = set(bpy.data.objects)
+    if ext in {".glb", ".gltf"}:
+        bpy.ops.import_scene.gltf(filepath=filepath)
+    elif ext == ".fbx":
+        bpy.ops.import_scene.fbx(filepath=filepath)
+    elif ext == ".obj":
+        bpy.ops.wm.obj_import(filepath=filepath)
+    else:
+        raise ValueError(f"Unsupported 3D import format: {ext}")
+    return [obj for obj in bpy.data.objects if obj not in before]
+
+
+def count_triangles(mesh_objs: list[bpy.types.Object]) -> int:
+    """Count evaluated triangles across mesh objects."""
+    depsgraph = bpy.context.evaluated_depsgraph_get()
+    total = 0
+    for obj in mesh_objs:
+        eval_obj = obj.evaluated_get(depsgraph)
+        mesh = eval_obj.to_mesh()
+        mesh.calc_loop_triangles()
+        total += len(mesh.loop_triangles)
+        eval_obj.to_mesh_clear()
+    return total
+
+
+def world_bounds(mesh_objs: list[bpy.types.Object]) -> tuple[Vector, Vector]:
+    """Compute combined world-space AABB (min_corner, max_corner)."""
+    mins = [float("inf"), float("inf"), float("inf")]
+    maxs = [float("-inf"), float("-inf"), float("-inf")]
+    for obj in mesh_objs:
+        for corner in obj.bound_box:
+            world_pt = obj.matrix_world @ Vector(corner)
+            for idx in range(3):
+                mins[idx] = min(mins[idx], world_pt[idx])
+                maxs[idx] = max(maxs[idx], world_pt[idx])
+    if mins[0] == float("inf"):
+        return Vector((0.0, 0.0, 0.0)), Vector((0.0, 0.0, 0.0))
+    return Vector(mins), Vector(maxs)
+
+
+def normalize_transform(
+    root_obj: bpy.types.Object,
+    mesh_objs: list[bpy.types.Object],
+    target_length_m: float | None = None,
+) -> dict[str, float]:
+    """Center X/Y around origin, rest min-Z on Z=0, and optionally scale longest horizontal axis."""
+    bpy.context.view_layer.update()
+    b_min, b_max = world_bounds(mesh_objs)
+    size = b_max - b_min
+
+    if target_length_m is not None and target_length_m > 0:
+        longest_horiz = max(size.x, size.y, 1e-4)
+        scale_factor = target_length_m / longest_horiz
+        root_obj.scale = root_obj.scale * scale_factor
+        bpy.context.view_layer.update()
+        b_min, b_max = world_bounds(mesh_objs)
+        size = b_max - b_min
+
+    center_x = (b_min.x + b_max.x) * 0.5
+    center_y = (b_min.y + b_max.y) * 0.5
+    shift = Vector((-center_x, -center_y, -b_min.z))
+    root_obj.location = root_obj.location + shift
+    bpy.context.view_layer.update()
+
+    b_min, b_max = world_bounds(mesh_objs)
+    final_size = b_max - b_min
+    return {
+        "width_x_m": round(float(final_size.x), 4),
+        "length_y_m": round(float(final_size.y), 4),
+        "height_z_m": round(float(final_size.z), 4),
+        "min_z_m": round(float(b_min.z), 4),
+    }
+
+
+def apply_all_modifiers(obj: bpy.types.Object) -> None:
+    """Apply all modifiers on a mesh object safely."""
+    if obj.type != "MESH" or not obj.modifiers:
+        return
+    bpy.ops.object.select_all(action="DESELECT")
+    bpy.context.view_layer.objects.active = obj
+    obj.select_set(True)
+    for mod in list(obj.modifiers):
+        try:
+            bpy.ops.object.modifier_apply(modifier=mod.name)
+        except RuntimeError:
+            pass
+
+
+def clean_mesh(obj: bpy.types.Object, merge_distance: float = 0.0005) -> int:
+    """Merge duplicate vertices, remove degenerate faces, recalculate normals; return non-manifold edge count."""
+    if obj.type != "MESH":
+        return 0
+    bm = bmesh.new()
+    bm.from_mesh(obj.data)
+    bmesh.ops.remove_doubles(bm, verts=bm.verts, dist=merge_distance)
+    bmesh.ops.recalc_face_normals(bm, faces=bm.faces)
+    non_manifold = sum(1 for edge in bm.edges if not edge.is_manifold)
+    bm.to_mesh(obj.data)
+    bm.free()
+    obj.data.update()
+    return non_manifold
+
+
+def decimate_to_budget(mesh_objs: list[bpy.types.Object], max_tris: int) -> int:
+    """Apply collapse decimation proportionally across mesh objects if over max_tris."""
+    current = count_triangles(mesh_objs)
+    if current <= max_tris or current == 0:
+        return current
+    ratio = max(0.05, min(1.0, (max_tris * 0.94) / float(current)))
+    for obj in mesh_objs:
+        mod = obj.modifiers.new(name="BudgetDecimate", type="DECIMATE")
+        mod.decimate_type = "COLLAPSE"
+        mod.ratio = ratio
+        mod.use_collapse_triangulate = True
+        apply_all_modifiers(obj)
+    return count_triangles(mesh_objs)
+
+
+def unwrap_uvs(mesh_objs: list[bpy.types.Object], island_margin: float = 0.02) -> bool:
+    """Ensure every mesh has UVs using Smart UV Project."""
+    for obj in mesh_objs:
+        if not obj.data.uv_layers:
+            obj.data.uv_layers.new(name="UVMap")
+        bpy.ops.object.select_all(action="DESELECT")
+        bpy.context.view_layer.objects.active = obj
+        obj.select_set(True)
+        bpy.ops.object.mode_set(mode="EDIT")
+        bpy.ops.mesh.select_all(action="SELECT")
+        bpy.ops.uv.smart_project(angle_limit=math.radians(66.0), island_margin=island_margin)
+        bpy.ops.object.mode_set(mode="OBJECT")
+    return all(len(obj.data.uv_layers) > 0 for obj in mesh_objs)
+
+
+def create_convex_colliders(
+    mesh_objs: list[bpy.types.Object],
+    parent_obj: bpy.types.Object | None = None,
+) -> list[bpy.types.Object]:
+    """Generate simplified convex-hull collision meshes for each mesh object."""
+    colliders: list[bpy.types.Object] = []
+    for obj in mesh_objs:
+        bm = bmesh.new()
+        bm.from_mesh(obj.data)
+        if len(bm.verts) < 4:
+            bm.free()
+            continue
+        hull = bmesh.ops.convex_hull(bm, input=bm.verts)
+        geom = set(hull.get("geom", []))
+        for face in list(bm.faces):
+            if face not in geom:
+                bm.faces.remove(face)
+        for edge in list(bm.edges):
+            if edge not in geom and not edge.link_faces:
+                bm.edges.remove(edge)
+        for vert in list(bm.verts):
+            if vert not in geom and not vert.link_edges:
+                bm.verts.remove(vert)
+
+        col_mesh = bpy.data.meshes.new(f"COL_{obj.name}_Mesh")
+        bm.to_mesh(col_mesh)
+        bm.free()
+
+        col_obj = bpy.data.objects.new(f"COL_{obj.name}", col_mesh)
+        bpy.context.scene.collection.objects.link(col_obj)
+        col_obj.matrix_world = obj.matrix_world.copy()
+        if parent_obj is not None:
+            col_obj.parent = parent_obj
+            col_obj.matrix_parent_inverse = parent_obj.matrix_world.inverted()
+        colliders.append(col_obj)
+    return colliders
+
+
+def _select_only(objects: list[bpy.types.Object]) -> None:
+    bpy.ops.object.select_all(action="DESELECT")
+    for obj in objects:
+        obj.select_set(True)
+    if objects:
+        bpy.context.view_layer.objects.active = objects[0]
+
+
+def export_fbx(objects: list[bpy.types.Object], filepath: str) -> None:
+    """Export selected objects to Unity-compatible FBX (+Z forward, +Y up)."""
+    Path(filepath).parent.mkdir(parents=True, exist_ok=True)
+    _select_only(objects)
+    bpy.ops.export_scene.fbx(
+        filepath=filepath,
+        use_selection=True,
+        apply_scale_options="FBX_SCALE_ALL",
+        axis_forward="-Z",
+        axis_up="Y",
+        bake_space_transform=True,
+        use_mesh_modifiers=True,
+        path_mode="COPY",
+        embed_textures=False,
+    )
+
+
+def export_glb(objects: list[bpy.types.Object], filepath: str) -> None:
+    """Export selected objects to canonical GLB (glTF 2.0)."""
+    Path(filepath).parent.mkdir(parents=True, exist_ok=True)
+    _select_only(objects)
+    bpy.ops.export_scene.gltf(
+        filepath=filepath,
+        export_format="GLB",
+        use_selection=True,
+        export_apply=True,
+        export_yup=True,
+    )
+
+
+def bake_pbr_atlas(
+    mesh_objs: list[bpy.types.Object],
+    output_dir: str,
+    resolution: int = 512,
+    samples: int = 16,
+) -> dict[str, str]:
+    """Bake Albedo, Roughness, Metallic, AO, and Normal maps via Cycles CPU onto a combined bake proxy."""
+    out_dir = Path(output_dir)
+    out_dir.mkdir(parents=True, exist_ok=True)
+    if not mesh_objs:
+        return {}
+
+    # Duplicate and join into a single temporary bake proxy sharing UVs without modifying master meshes.
+    copies: list[bpy.types.Object] = []
+    for obj in mesh_objs:
+        dup = obj.copy()
+        dup.data = obj.data.copy()
+        bpy.context.scene.collection.objects.link(dup)
+        dup.matrix_world = obj.matrix_world.copy()
+        copies.append(dup)
+
+    _select_only(copies)
+    if len(copies) > 1:
+        bpy.ops.object.join()
+    proxy = bpy.context.active_object
+    unwrap_uvs([proxy], island_margin=0.015)
+
+    scene = bpy.context.scene
+    prev_engine = scene.render.engine
+    scene.render.engine = "CYCLES"
+    scene.cycles.device = "CPU"
+    scene.cycles.samples = samples
+    scene.render.bake.margin = 4
+
+    # Ensure each material on proxy has an image target node; store originals for cleanup.
+    if not proxy.data.materials:
+        mat = bpy.data.materials.new("DefaultBakeMat")
+        mat.use_nodes = True
+        proxy.data.materials.append(mat)
+
+    bake_nodes: list[tuple[bpy.types.NodeTree, bpy.types.Node]] = []
+    for mat in proxy.data.materials:
+        if mat is None:
+            continue
+        mat.use_nodes = True
+        nt = mat.node_tree
+        node = nt.nodes.new("ShaderNodeTexImage")
+        node.name = "__Studio3DBakeTarget"
+        nt.nodes.active = node
+        bake_nodes.append((nt, node))
+
+    saved_paths: dict[str, str] = {}
+    passes = [
+        ("albedo", "DIFFUSE", "sRGB", "albedo.png"),
+        ("roughness", "ROUGHNESS", "Non-Color", "roughness.png"),
+        ("normal", "NORMAL", "Non-Color", "normal.png"),
+        ("ao", "AO", "Non-Color", "ao.png"),
+    ]
+
+    for key, bake_type, colorspace, fname in passes:
+        img = bpy.data.images.new(f"Bake_{key}", width=resolution, height=resolution, alpha=False)
+        img.colorspace_settings.name = colorspace
+        for nt, node in bake_nodes:
+            node.image = img
+            nt.nodes.active = node
+            node.select = True
+
+        scene.cycles.bake_type = bake_type
+        if bake_type == "DIFFUSE":
+            scene.render.bake.use_pass_direct = False
+            scene.render.bake.use_pass_indirect = False
+            scene.render.bake.use_pass_color = True
+        bpy.ops.object.bake(type=bake_type)
+
+        out_path = str((out_dir / fname).resolve())
+        img.filepath_raw = out_path
+        img.file_format = "PNG"
+        img.save()
+        saved_paths[key] = out_path
+        bpy.data.images.remove(img)
+
+    # Bake Metallic channel via EMIT pass by temporarily feeding Metallic scalar into Emission Color.
+    metal_img = bpy.data.images.new("Bake_metallic", width=resolution, height=resolution, alpha=False)
+    metal_img.colorspace_settings.name = "Non-Color"
+    saved_links: list[tuple[bpy.types.NodeTree, bpy.types.Node, Any]] = []
+    for mat in proxy.data.materials:
+        if mat is None:
+            continue
+        nt = mat.node_tree
+        bsdf = next((n for n in nt.nodes if n.type == "BSDF_PRINCIPLED"), None)
+        if bsdf is None:
+            continue
+        m_val = float(bsdf.inputs["Metallic"].default_value)
+        orig_color = tuple(bsdf.inputs["Emission Color"].default_value)
+        orig_strength = float(bsdf.inputs["Emission Strength"].default_value)
+        saved_links.append((nt, bsdf, (orig_color, orig_strength)))
+        bsdf.inputs["Emission Color"].default_value = (m_val, m_val, m_val, 1.0)
+        bsdf.inputs["Emission Strength"].default_value = 1.0
+
+    for nt, node in bake_nodes:
+        node.image = metal_img
+        nt.nodes.active = node
+        node.select = True
+    scene.cycles.bake_type = "EMIT"
+    bpy.ops.object.bake(type="EMIT")
+    metal_path = str((out_dir / "metallic.png").resolve())
+    metal_img.filepath_raw = metal_path
+    metal_img.file_format = "PNG"
+    metal_img.save()
+    saved_paths["metallic"] = metal_path
+    bpy.data.images.remove(metal_img)
+
+    # Restore emission settings & remove temporary proxy object.
+    for _, bsdf, (orig_color, orig_strength) in saved_links:
+        bsdf.inputs["Emission Color"].default_value = orig_color
+        bsdf.inputs["Emission Strength"].default_value = orig_strength
+
+    bpy.data.objects.remove(proxy, do_unlink=True)
+    scene.render.engine = prev_engine
+    return saved_paths
+
+
+def render_turnaround_previews(
+    mesh_objs: list[bpy.types.Object],
+    output_dir: str,
+    res_x: int = 512,
+    res_y: int = 512,
+) -> list[str]:
+    """Render 4 turnaround preview PNGs (front_3q, side, rear_3q, top_3q) with EEVEE."""
+    out_dir = Path(output_dir)
+    out_dir.mkdir(parents=True, exist_ok=True)
+    if not mesh_objs:
+        return []
+
+    b_min, b_max = world_bounds(mesh_objs)
+    center = (b_min + b_max) * 0.5
+    radius = max((b_max - b_min).length * 0.5, 0.5)
+    dist = radius * 2.7
+
+    scene = bpy.context.scene
+    scene.render.engine = "BLENDER_EEVEE"
+    scene.render.resolution_x = res_x
+    scene.render.resolution_y = res_y
+    scene.render.film_transparent = False
+
+    # Soft neutral studio world & 3-point lighting.
+    world = bpy.data.worlds.new("StudioWorld")
+    world.use_nodes = True
+    bg = world.node_tree.nodes.get("Background")
+    if bg:
+        bg.inputs["Color"].default_value = (0.16, 0.18, 0.21, 1.0)
+        bg.inputs["Strength"].default_value = 0.9
+    scene.world = world
+
+    temp_objects: list[bpy.types.Object] = []
+    sun_data = bpy.data.lights.new("KeySun", type="SUN")
+    sun_data.energy = 2.8
+    sun = bpy.data.objects.new("KeySun", sun_data)
+    sun.rotation_euler = (math.radians(48), math.radians(15), math.radians(38))
+    scene.collection.objects.link(sun)
+    temp_objects.append(sun)
+
+    fill_data = bpy.data.lights.new("FillArea", type="AREA")
+    fill_data.energy = 120.0
+    fill_data.size = 4.0
+    fill = bpy.data.objects.new("FillArea", fill_data)
+    fill.location = center + Vector((-dist, -dist * 0.5, dist * 0.8))
+    scene.collection.objects.link(fill)
+    temp_objects.append(fill)
+
+    cam_data = bpy.data.cameras.new("PreviewCam")
+    cam_data.lens = 45.0
+    cam = bpy.data.objects.new("PreviewCam", cam_data)
+    scene.collection.objects.link(cam)
+    scene.camera = cam
+    temp_objects.append(cam)
+
+    angles = [
+        ("preview_front_3q.png", Vector((0.75, -0.85, 0.45))),
+        ("preview_side.png", Vector((1.0, 0.0, 0.12))),
+        ("preview_rear_3q.png", Vector((-0.75, 0.85, 0.45))),
+        ("preview_top_3q.png", Vector((0.55, -0.55, 0.95))),
+    ]
+    rendered: list[str] = []
+    for fname, direction in angles:
+        cam.location = center + direction.normalized() * dist
+        aim = (center - cam.location).to_track_quat("-Z", "Y")
+        cam.rotation_euler = aim.to_euler()
+        out_path = str((out_dir / fname).resolve())
+        scene.render.filepath = out_path
+        bpy.ops.render.render(write_still=True)
+        rendered.append(out_path)
+
+    for obj in temp_objects:
+        bpy.data.objects.remove(obj, do_unlink=True)
+    return rendered

@@ -1,0 +1,63 @@
+{
+  "project_name": "Universal 3D Studio",
+  "vault_root": "D:\\3DAssetVault",
+  "blender_exe": "C:\\Program Files\\Blender Foundation\\Blender 5.3\\blender.exe",
+  "unity_exe": "D:\\Unity\\Editors\\6000.3.29f1\\Editor\\Unity.exe",
+  "unity_project_path": "D:\\NelloreGame",
+  "log_dir": "logs",
+  "log_level": "INFO",
+  "default_target_platform": "Android",
+  "android_budgets": {
+    "vehicle": {
+      "lod0_max_tris": 8000,
+      "lod1_max_tris": 3500,
+      "lod2_max_tris": 1200,
+      "max_texture_size": 1024,
+      "max_materials": 4
+    },
+    "building": {
+      "lod0_max_tris": 12000,
+      "lod1_max_tris": 5000,
+      "lod2_max_tris": 1500,
+      "max_texture_size": 1024,
+      "max_materials": 4
+    },
+    "environment": {
+      "lod0_max_tris": 6000,
+      "lod1_max_tris": 2500,
+      "lod2_max_tris": 900,
+      "max_texture_size": 1024,
+      "max_materials": 3
+    },
+    "prop": {
+      "lod0_max_tris": 2500,
+      "lod1_max_tris": 1000,
+      "lod2_max_tris": 400,
+      "max_texture_size": 512,
+      "max_materials": 3
+    },
+    "character": {
+      "lod0_max_tris": 7000,
+      "lod1_max_tris": 3000,
+      "lod2_max_tris": 1100,
+      "max_texture_size": 1024,
+      "max_materials": 3
+    },
+    "animal": {
+      "lod0_max_tris": 5000,
+      "lod1_max_tris": 2200,
+      "lod2_max_tris": 800,
+      "max_texture_size": 512,
+      "max_materials": 3
+    }
+  },
+  "generation": {
+    "prefer_offline_fallback": true,
+    "allow_paid_apis": false,
+    "hf_zerogpu_daily_limit_sec": 300
+  },
+  "backup": {
+    "max_snapshots_to_keep": 10,
+    "verify_checksums_on_restore": true
+  }
+}

@@ -2,6 +2,11 @@
 
 let studioAssetsCache = [];
 let jobPollTimer = null;
+let watchedJobId = null;
+let lastAutoPresetName = "";
+let currentStudioPreviewId = null;
+let uploadedImagesCountOnSubmit = 0;
+let uploadedExternalOnSubmit = false;
 
 async function api(url, opts = {}) {
   const res = await fetch(url, opts);
@@ -39,8 +44,11 @@ window.applyPreset = function (val) {
   document.getElementById("f-category").value = cat;
   document.getElementById("f-subtype").value = sub;
   document.getElementById("f-length").value = len;
-  if (!document.getElementById("f-name").value.trim()) {
-    document.getElementById("f-name").value = defaultName;
+  const nameInput = document.getElementById("f-name");
+  const currentName = nameInput.value.trim();
+  if (!currentName || currentName === lastAutoPresetName) {
+    nameInput.value = defaultName;
+    lastAutoPresetName = defaultName;
   }
   document.getElementById("f-tags").value = `${sub.toLowerCase()},${cat.toLowerCase()},nellore`;
 };
@@ -72,26 +80,46 @@ async function loadHealthAndHome() {
 }
 
 async function loadStudioData() {
-  const [list, jobsData] = await Promise.all([api("/api/assets?status=ACTIVE"), api("/api/jobs?limit=5")]);
+  const [list, jobsData] = await Promise.all([api("/api/assets?status=ACTIVE"), api("/api/jobs?limit=10")]);
   studioAssetsCache = list.assets;
   document.getElementById("studio-count").textContent = studioAssetsCache.length;
   renderStudioResults();
 
   const pill = document.getElementById("live-job-pill");
-  const latest = jobsData.jobs[0];
-  if (!latest) {
+  const tracked = watchedJobId ? jobsData.jobs.find((j) => j.job_id === watchedJobId) : jobsData.jobs[0];
+  if (!tracked) {
     pill.textContent = "Idle";
     pill.className = "badge";
+    if (watchedJobId) scheduleJobPoll();
     return;
   }
-  pill.textContent = `${latest.job_id}: ${latest.status}`;
-  pill.className = `badge ${latest.status === "SUCCEEDED" ? "ok" : latest.status === "FAILED" ? "err" : "warn"}`;
-  if (latest.status === "RUNNING" || latest.status === "QUEUED") {
+  pill.textContent = `${tracked.job_id}: ${tracked.status}`;
+  pill.className = `badge ${tracked.status === "SUCCEEDED" ? "ok" : tracked.status === "FAILED" ? "err" : "warn"}`;
+
+  if (tracked.status === "RUNNING" || tracked.status === "QUEUED") {
     scheduleJobPoll();
-  } else if (jobPollTimer) {
-    clearTimeout(jobPollTimer);
-    jobPollTimer = null;
-    loadHealthAndHome();
+  } else {
+    if (jobPollTimer) {
+      clearTimeout(jobPollTimer);
+      jobPollTimer = null;
+    }
+    if (watchedJobId && tracked.job_id === watchedJobId) {
+      const doneId = watchedJobId;
+      watchedJobId = null;
+      loadHealthAndHome();
+      const box = document.getElementById("analyze-output");
+      if (tracked.status === "SUCCEEDED" && tracked.result_json) {
+        const res = tracked.result_json;
+        let note = "";
+        if (res.backend_used === "blender_parametric" && uploadedImagesCountOnSubmit > 0 && !uploadedExternalOnSubmit) {
+          note = "\n\nNOTE: Your uploaded photo was saved in refs/, but offline 'blender_parametric' uses a preset 3D template (not image-to-3D AI) because free HF ZeroGPU / gradio_client is not active. To generate a custom 3D mesh from your photo, download a .glb from huggingface.co/spaces/microsoft/TRELLIS.2 and attach it under 'External AI Model'.";
+        }
+        box.textContent = JSON.stringify(res, null, 2) + note;
+        await previewInStudio(res.asset_id);
+      } else if (tracked.status === "FAILED") {
+        box.textContent = `Job ${doneId} FAILED:\n${tracked.error_message || "Unknown error"}`;
+      }
+    }
   }
 }
 
@@ -118,23 +146,26 @@ window.renderStudioResults = function () {
     </div>
   `).join("") || `<div class="muted">No assets match filter.</div>`;
 
-  if (filtered.length > 0 && !document.getElementById("studio-quick-preview").innerHTML) {
+  if (filtered.length > 0 && !currentStudioPreviewId) {
     previewInStudio(filtered[0].asset_id);
   }
 };
 
 window.previewInStudio = async function (assetId) {
+  currentStudioPreviewId = assetId;
   const box = document.getElementById("studio-quick-preview");
   try {
     const d = await api(`/api/assets/${encodeURIComponent(assetId)}`);
     const a = d.asset, v = d.version;
     const previews = d.files.filter((f) => f.role === "preview");
+    const refs = d.files.filter((f) => f.role === "ref_image");
     box.innerHTML = `
       <div style="border-top:1px solid var(--border);padding-top:10px">
-        <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:6px">
-          <span><strong>${esc(a.asset_id)}</strong> — ${esc(a.name)} (${v.polycount_lod0 ?? "?"} tris)</span>
+        <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:6px;flex-wrap:wrap;gap:6px">
+          <span><strong>${esc(a.asset_id)}</strong> — ${esc(a.name)} (${v.polycount_lod0 ?? "?"} tris • ${esc(v.generation_method)})</span>
           <button class="btn" onclick="openInInspector('${esc(a.asset_id)}')">Open 3D Viewer &amp; Export</button>
         </div>
+        ${refs.length ? `<div class="muted" style="font-size:11px;margin-bottom:6px">Saved reference photo(s): ${refs.map((r) => esc(r.rel_path)).join(", ")}</div>` : ""}
         <div class="preview-grid">
           ${previews.map((p) => `<img src="/api/assets/${encodeURIComponent(a.asset_id)}/versions/${encodeURIComponent(v.version_tag)}/file?rel_path=${encodeURIComponent(p.rel_path)}" alt="preview" />`).join("")}
         </div>
@@ -169,13 +200,17 @@ document.getElementById("create-form").addEventListener("submit", async (e) => {
   const fd = new FormData(form);
   if (!form.querySelector('input[name="allow_cloud"]').checked) fd.set("allow_cloud", "false");
   fd.set("background", "true");
+  uploadedImagesCountOnSubmit = (document.getElementById("f-images")?.files || []).length;
+  uploadedExternalOnSubmit = (document.getElementById("f-ext-model")?.files || []).length > 0;
   const box = document.getElementById("analyze-output");
   box.textContent = "Submitting production job to Blender 5.3...";
   try {
     const res = await api("/api/generate/produce", { method: "POST", body: fd });
+    watchedJobId = res.job_id || null;
+    currentStudioPreviewId = res.asset_id || null;
     box.textContent = JSON.stringify(res, null, 2);
-    loadHealthAndHome();
-    loadStudioData();
+    await loadHealthAndHome();
+    await loadStudioData();
     scheduleJobPoll();
   } catch (err) {
     box.textContent = `Error: ${err.message}`;

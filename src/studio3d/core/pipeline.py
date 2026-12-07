@@ -10,7 +10,7 @@ from studio3d.blender_engine.runner import BlenderRunner
 from studio3d.core.exceptions import JobExecutionError
 from studio3d.core.jobs import JobManager
 from studio3d.core.logging_setup import get_logger
-from studio3d.core.models import LifecycleState, StudioConfig
+from studio3d.core.models import AssetRecord, JobRecord, LifecycleState, StudioConfig
 from studio3d.generation.intake import AssetRequest
 from studio3d.generation.router import GenerationRouter
 from studio3d.qa.validators import CATEGORY_TO_BUDGET_KEY, DEFAULT_FALLBACK_BUDGET, validate_blender_output
@@ -38,17 +38,12 @@ class ProductionPipeline:
         self.router = router or GenerationRouter(config)
         self.blender = blender_runner or BlenderRunner(config)
 
-    def produce_asset(
+    def prepare_produce_job(
         self,
         request: AssetRequest,
         existing_asset_id: Optional[str] = None,
-        bake_resolution: int = 512,
-        bake_samples: int = 8,
-        preview_size: int = 512,
-        auto_approve_if_passed: bool = True,
-        change_notes: str = "",
-    ) -> dict[str, Any]:
-        """Execute full tracked production workflow and register immutable version."""
+    ) -> tuple[AssetRecord, JobRecord]:
+        """Register/fetch asset identity and mint a QUEUED job synchronously before execution."""
         self.storage.initialize_vault()
         self.db.initialize()
 
@@ -68,6 +63,20 @@ class ProductionPipeline:
             asset_uuid=asset.asset_uuid,
             payload={"asset_id": asset.asset_id, "name": request.name},
         )
+        return asset, job
+
+    def execute_produce_job(
+        self,
+        asset: AssetRecord,
+        job: JobRecord,
+        request: AssetRequest,
+        bake_resolution: int = 512,
+        bake_samples: int = 8,
+        preview_size: int = 512,
+        auto_approve_if_passed: bool = True,
+        change_notes: str = "",
+    ) -> dict[str, Any]:
+        """Execute an already-queued production job through Blender, QA, and immutable commit."""
 
         def _execute(_job: Any) -> dict[str, Any]:
             staging = self.storage.allocate_job_staging(job.job_id)
@@ -102,11 +111,9 @@ class ProductionPipeline:
             blender_report = self.blender.run_job(blender_spec, timeout_sec=300)
             qa_pass, qa_checks = validate_blender_output(blender_report, self.config)
 
-            # Write analysis disclosure report into staging so it's permanently archived too.
             analysis_path = staging / "intake_analysis.json"
             analysis_path.write_text(json.dumps(analysis.model_dump(), indent=2), encoding="utf-8")
 
-            # Assemble all produced files for immutable commit.
             files_to_commit: list[dict[str, str]] = []
             for img in request.reference_images:
                 if img.is_file():
@@ -181,3 +188,26 @@ class ProductionPipeline:
         if finished.result_json is None:
             raise JobExecutionError("Pipeline job completed without result payload")
         return finished.result_json
+
+    def produce_asset(
+        self,
+        request: AssetRequest,
+        existing_asset_id: Optional[str] = None,
+        bake_resolution: int = 512,
+        bake_samples: int = 8,
+        preview_size: int = 512,
+        auto_approve_if_passed: bool = True,
+        change_notes: str = "",
+    ) -> dict[str, Any]:
+        """Execute full tracked production workflow synchronously and register immutable version."""
+        asset, job = self.prepare_produce_job(request, existing_asset_id=existing_asset_id)
+        return self.execute_produce_job(
+            asset=asset,
+            job=job,
+            request=request,
+            bake_resolution=bake_resolution,
+            bake_samples=bake_samples,
+            preview_size=preview_size,
+            auto_approve_if_passed=auto_approve_if_passed,
+            change_notes=change_notes,
+        )

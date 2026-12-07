@@ -248,23 +248,31 @@ def create_app(
             target_length_m=target_length_m,
         )
         pipeline = ProductionPipeline(cfg)
+        try:
+            asset, job = pipeline.prepare_produce_job(req)
+        except (Studio3DError, ValueError) as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
 
         if not background:
             try:
-                res = pipeline.produce_asset(
-                    req,
+                res = pipeline.execute_produce_job(
+                    asset=asset,
+                    job=job,
+                    request=req,
                     bake_resolution=bake_resolution,
                     bake_samples=bake_samples,
                     preview_size=preview_size,
                 )
-                return {"mode": "sync", "result": res}
+                return {"mode": "sync", "job_id": job.job_id, "asset_id": asset.asset_id, "result": res}
             except Studio3DError as exc:
                 raise HTTPException(status_code=400, detail=str(exc)) from exc
 
         def _bg_run() -> None:
             try:
-                pipeline.produce_asset(
-                    req,
+                pipeline.execute_produce_job(
+                    asset=asset,
+                    job=job,
+                    request=req,
                     bake_resolution=bake_resolution,
                     bake_samples=bake_samples,
                     preview_size=preview_size,
@@ -275,7 +283,9 @@ def create_app(
         executor.submit(_bg_run)
         return {
             "mode": "queued",
-            "message": "Asset production queued on local worker. Monitor Job Queue for live status.",
+            "job_id": job.job_id,
+            "asset_id": asset.asset_id,
+            "message": f"Job {job.job_id} queued for {asset.asset_id}. Auto-refreshing when Blender finishes...",
         }
 
     @app.get("/api/assets")

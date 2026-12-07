@@ -2,10 +2,13 @@
 
 from __future__ import annotations
 
+import io
 import json
+import time
 from pathlib import Path
 
 from fastapi.testclient import TestClient
+from PIL import Image
 
 from studio3d.core.config import load_config
 from studio3d.web.app import create_app
@@ -117,3 +120,62 @@ def test_dashboard_all_20_controls_wired_to_real_operations(tmp_path: Path) -> N
     patched = client.patch("/api/config", json={"log_level": "DEBUG", "max_snapshots_to_keep": 5}).json()
     assert patched["log_level"] == "DEBUG"
     assert patched["backup"]["max_snapshots_to_keep"] == 5
+
+
+def test_dashboard_background_job_with_laptop_image_upload(tmp_path: Path) -> None:
+    mock_unity = tmp_path / "MockUnity"
+    (mock_unity / "Assets").mkdir(parents=True)
+    (mock_unity / "ProjectSettings").mkdir(parents=True)
+    cfg = load_config(
+        overrides={
+            "vault_root": str(tmp_path / "vault"),
+            "log_dir": str(tmp_path / "logs"),
+            "unity_project_path": str(mock_unity),
+        }
+    )
+    app = create_app(config_override=cfg)
+    client = TestClient(app)
+
+    buf = io.BytesIO()
+    Image.new("RGB", (512, 512), color=(140, 90, 40)).save(buf, format="PNG")
+    buf.seek(0)
+
+    r_q = client.post(
+        "/api/generate/produce",
+        data={
+            "category": "ANIM",
+            "subtype": "WILD",
+            "name": "Uploaded Photo Dog",
+            "description": "Dog from laptop photo",
+            "bake_resolution": "128",
+            "bake_samples": "2",
+            "preview_size": "128",
+            "background": "true",
+        },
+        files=[("images", ("laptop_dog.png", buf.getvalue(), "image/png"))],
+    )
+    assert r_q.status_code == 200
+    body = r_q.json()
+    assert body["mode"] == "queued"
+    job_id = body["job_id"]
+    asset_id = body["asset_id"]
+    assert asset_id == "ANIM-WILD-000001"
+
+    # Immediately visible in /api/jobs BEFORE completion so frontend never cancels polling early!
+    jobs_now = client.get("/api/jobs").json()["jobs"]
+    assert any(j["job_id"] == job_id for j in jobs_now)
+
+    # Poll until SUCCEEDED
+    final_job = None
+    for _ in range(90):
+        jobs_list = client.get("/api/jobs").json()["jobs"]
+        match = next(j for j in jobs_list if j["job_id"] == job_id)
+        if match["status"] in ("SUCCEEDED", "FAILED"):
+            final_job = match
+            break
+        time.sleep(0.5)
+
+    assert final_job is not None and final_job["status"] == "SUCCEEDED"
+    detail = client.get(f"/api/assets/{asset_id}").json()
+    assert detail["asset"]["approved_version"] == "v001"
+    assert any(f["role"] == "ref_image" for f in detail["files"])

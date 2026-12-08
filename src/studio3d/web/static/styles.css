@@ -229,3 +229,17 @@ details.compact-box > summary { cursor: pointer; font-size: 12px; font-weight: 6
 table { width: 100%; border-collapse: collapse; font-size: 12px; }
 th, td { text-align: left; padding: 7px 8px; border-bottom: 1px solid var(--border); }
 th { color: var(--muted); font-weight: 600; }
+
+.studio-mode-bar { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 10px; }
+.mode-chip {
+  background: #141c29; color: var(--muted); border: 1px solid var(--border);
+  border-radius: 8px; padding: 6px 10px; cursor: pointer; font-size: 11px; font-weight: 600;
+}
+.mode-chip:hover { color: var(--text); border-color: #3f5270; }
+.mode-chip.active { background: #1c2c44; border-color: var(--accent); color: #fff; }
+.studio-helper-drawer {
+  background: #101723; border: 1px solid var(--border); border-radius: 8px;
+  padding: 10px; margin-bottom: 10px; font-size: 12px; line-height: 1.45;
+}
+.studio-helper-drawer.warn { border-color: rgba(245, 158, 11, 0.55); background: rgba(245, 158, 11, 0.08); }
+.highlight-ring { outline: 2px solid var(--accent); border-radius: 6px; }

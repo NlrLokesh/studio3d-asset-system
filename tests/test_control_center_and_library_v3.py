@@ -211,7 +211,7 @@ def test_v3_api_routes_and_clean_ui_markers(tmp_path: Path) -> None:
     client = TestClient(app)
 
     idx = client.get("/").text
-    for marker in ("studio-stage-wrap", "hf-token-input", "tab-engines", "tab-control", "tab-ops", 'type="importmap"'):
+    for marker in ("studio-stage-wrap", "studio-mode-bar", "studio-helper-drawer", "resetHfQuota", "hf-token-input", "tab-engines", "tab-control", "tab-ops", 'type="importmap"'):
         assert marker in idx
 
     assert client.get("/api/engines/overview").status_code == 200
@@ -253,3 +253,13 @@ def test_v3_api_routes_and_clean_ui_markers(tmp_path: Path) -> None:
     cancelled = client.post(f"/api/jobs/{queued_job.job_id}/cancel")
     assert cancelled.status_code == 200
     assert cancelled.json()["status"] == "CANCELLED"
+
+    # Studio inline HF token + local quota reset
+    tok = client.post("/api/ai/hf-token", json={"hf_token": "hf_test_12345"})
+    assert tok.status_code == 200
+    assert tok.json()["hf_token_configured"] is True
+    assert tok.json()["hf_zerogpu_remaining_sec"] == cfg.generation.hf_zerogpu_daily_limit_sec
+    rst = client.post("/api/ai/hf-quota/reset")
+    assert rst.status_code == 200
+    assert rst.json()["hf_zerogpu_remaining_sec"] == cfg.generation.hf_zerogpu_daily_limit_sec
+    client.post("/api/ai/hf-token", json={"hf_token": ""})

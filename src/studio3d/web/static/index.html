@@ -4,7 +4,7 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>Studio3D — Unified AI 3D Platform &amp; Project Control Center</title>
-  <link rel="stylesheet" href="/static/styles.css?v=0.9.9" />
+  <link rel="stylesheet" href="/static/styles.css?v=0.9.10" />
 </head>
 <body>
   <div class="shell">
@@ -49,7 +49,14 @@
         <div class="grid-2 studio-split">
           <form class="card" id="create-form">
             <h3>Create New 3D Asset</h3>
-            <div id="studio-engine-advice" class="advice-pill">Select a category or upload photos to see the cleanest generation workflow.</div>
+            <div class="studio-mode-bar" id="studio-mode-bar">
+              <button type="button" class="mode-chip active" data-mode="auto" onclick="setStudioMode('auto')">Auto (Free-First)</button>
+              <button type="button" class="mode-chip" data-mode="external" onclick="setStudioMode('external')">1. External .glb (Best Free)</button>
+              <button type="button" class="mode-chip" data-mode="hf" onclick="setStudioMode('hf')">2. Photo-to-3D (HF Token)</button>
+              <button type="button" class="mode-chip" data-mode="local" onclick="setStudioMode('local')">5. Offline / Local AI</button>
+            </div>
+            <div id="studio-engine-advice" class="advice-pill">Checking available 3D engines...</div>
+            <div id="studio-helper-drawer" class="studio-helper-drawer" style="display:none"></div>
 
             <label>Quick Preset (fills category &amp; real-world size)
               <select id="f-preset" onchange="applyPreset(this.value)">
@@ -132,6 +139,7 @@
                       <option value="blender_parametric">Offline Blender Parametric</option>
                       <option value="external_import">External Model Import (.glb/.obj)</option>
                       <option value="hf_zerogpu">HF ZeroGPU Photo-to-3D (TRELLIS / Hunyuan2mv)</option>
+                      <option value="local_cpu_triposr">Local CPU TripoSR (Optional Offline AI)</option>
                     </select>
                   </label>
                   <label>Tags
@@ -461,6 +469,7 @@
                   <input type="password" id="hf-token-input" placeholder="hf_xxxxxxxxxxxxxxxxxxxxxxxxx" style="flex:1" />
                   <button type="button" class="btn primary" onclick="saveHfToken(false)">Save Token</button>
                   <button type="button" class="btn" onclick="saveHfToken(true)">Clear</button>
+                  <button type="button" class="btn secondary" onclick="resetHfQuota()">Reset Local Quota</button>
                 </div>
                 <div id="hf-token-msg" class="muted" style="font-size:11px;margin-top:6px"></div>
               </div>
@@ -537,6 +546,6 @@
     }
   }
   </script>
-  <script type="module" src="/static/app.js?v=0.9.9"></script>
+  <script type="module" src="/static/app.js?v=0.9.10"></script>
 </body>
 </html>

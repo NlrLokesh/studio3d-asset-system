@@ -218,6 +218,18 @@ class HuggingFaceZeroGPUBackend(GenerationBackend):
             encoding="utf-8",
         )
 
+    @classmethod
+    def reset_daily_quota(cls, config: StudioConfig) -> int:
+        """Reset today's local ZeroGPU quota tracker (e.g. after adding a fresh HF token)."""
+        q_file = cls._quota_file(config)
+        today = datetime.now(timezone.utc).strftime("%Y-%m-%d")
+        q_file.parent.mkdir(parents=True, exist_ok=True)
+        q_file.write_text(
+            json.dumps({"date": today, "used_sec": 0}, indent=2),
+            encoding="utf-8",
+        )
+        return config.generation.hf_zerogpu_daily_limit_sec
+
     def is_available(self, config: StudioConfig) -> tuple[bool, str]:
         if self.get_remaining_quota_sec(config) < self.estimated_sec_per_call:
             return False, "Daily free Hugging Face ZeroGPU quota exhausted"

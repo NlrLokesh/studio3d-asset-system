@@ -10,6 +10,8 @@ let uploadedExternalOnSubmit = false;
 let controlCenterCache = null;
 let currentCCView = "roadmap";
 let countdownTimerHandle = null;
+let currentStudioMode = "auto";
+let cachedAiBackends = null;
 
 async function api(url, opts = {}) {
   const res = await fetch(url, opts);
@@ -97,15 +99,144 @@ window.applyPreset = function (val) {
   updateStudioEngineAdvice();
 };
 
+window.setStudioMode = function (mode) {
+  currentStudioMode = mode || "auto";
+  document.querySelectorAll("#studio-mode-bar .mode-chip").forEach((b) => {
+    b.classList.toggle("active", b.dataset.mode === currentStudioMode);
+  });
+  const sel = document.getElementById("f-backend");
+  if (sel) {
+    if (currentStudioMode === "external") sel.value = "external_import";
+    else if (currentStudioMode === "hf") sel.value = "hf_zerogpu";
+    else if (currentStudioMode === "local") {
+      const tripoOk = cachedAiBackends?.backends?.local_cpu_triposr?.available;
+      sel.value = tripoOk ? "local_cpu_triposr" : "blender_parametric";
+    } else {
+      sel.value = "";
+    }
+  }
+  updateStudioEngineAdvice();
+};
+
+window.focusExternalModelInput = function () {
+  const inp = document.getElementById("f-ext-model");
+  if (!inp) return;
+  inp.classList.add("highlight-ring");
+  inp.scrollIntoView({ behavior: "smooth", block: "center" });
+  inp.focus();
+  setTimeout(() => inp.classList.remove("highlight-ring"), 2500);
+};
+
+window.saveStudioHfToken = async function (clear = false) {
+  const inp = document.getElementById("studio-hf-token-input");
+  const msg = document.getElementById("studio-hf-token-msg");
+  try {
+    const res = await api("/api/ai/hf-token", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ hf_token: clear ? "" : (inp?.value || "").trim() }),
+    });
+    if (clear && inp) inp.value = "";
+    if (msg) {
+      msg.textContent = res.hf_token_configured
+        ? `Token saved safely in Vault! Local quota reset (${res.hf_zerogpu_remaining_sec}s ready).`
+        : "HF token cleared.";
+    }
+    await Promise.all([loadHealthAndHome(), updateStudioEngineAdvice()]);
+  } catch (err) {
+    if (msg) msg.textContent = `Error: ${err.message}`;
+  }
+};
+
+window.resetHfQuota = async function () {
+  try {
+    const res = await api("/api/ai/hf-quota/reset", { method: "POST" });
+    const msg = document.getElementById("studio-hf-token-msg") || document.getElementById("hf-token-msg");
+    if (msg) msg.textContent = `Local daily quota reset to ${res.hf_zerogpu_remaining_sec}s.`;
+    await Promise.all([loadHealthAndHome(), updateStudioEngineAdvice()]);
+  } catch (err) {
+    const msg = document.getElementById("studio-hf-token-msg") || document.getElementById("hf-token-msg");
+    if (msg) msg.textContent = `Error: ${err.message}`;
+  }
+};
+
 window.updateStudioEngineAdvice = async function () {
   const pill = document.getElementById("studio-engine-advice");
+  const drawer = document.getElementById("studio-helper-drawer");
   if (!pill) return;
   const cat = document.getElementById("f-category")?.value || "PROP";
   const sub = document.getElementById("f-subtype")?.value || "";
   const imgCount = document.getElementById("f-images")?.files?.length || 0;
+  const extCount = document.getElementById("f-ext-model")?.files?.length || 0;
   try {
-    const rec = await api(`/api/engines/recommend?category=${encodeURIComponent(cat)}&subtype=${encodeURIComponent(sub)}&has_images=${imgCount > 0}&has_multiview=${imgCount >= 2}`);
-    pill.innerHTML = `<strong>Engine Advice (${esc(rec.recommended_engine_id)}):</strong> ${esc(rec.reason)} <a href="#" onclick="switchTab('engines');return false;" style="color:#93c5fd">Compare Engines &amp; Links</a>`;
+    const [rec, ai] = await Promise.all([
+      api(`/api/engines/recommend?category=${encodeURIComponent(cat)}&subtype=${encodeURIComponent(sub)}&has_images=${imgCount > 0}&has_multiview=${imgCount >= 2}`),
+      api("/api/ai/backends"),
+    ]);
+    cachedAiBackends = ai;
+    const hf = ai.backends?.hf_zerogpu || {};
+    const tripo = ai.backends?.local_cpu_triposr || {};
+    const hfReady = Boolean(hf.available);
+    const hasToken = Boolean(ai.hf_token_configured);
+    const remSec = ai.hf_zerogpu_remaining_sec ?? 0;
+
+    if (imgCount > 0 && !extCount && !hfReady) {
+      pill.innerHTML = `<strong style="color:#f59e0b">⚠️ Photo-to-3D Offline (${esc(hf.reason || "Unavailable")}):</strong> Generating now will use a generic boxy Blender template instead of your photos. Use Option 1 or Option 2 below!`;
+    } else if (extCount > 0) {
+      pill.innerHTML = `<strong>External 3D Model Ready:</strong> Blender 5.3 will automatically scale, retopo, bake PBR, generate LODs + colliders, and save to Vault.`;
+    } else {
+      pill.innerHTML = `<strong>Engine Advice (${esc(rec.recommended_engine_id)}):</strong> ${esc(rec.reason)} • HF Quota: <strong>${remSec}s</strong> (${hasToken ? "Token OK" : "No Token"}) <a href="#" onclick="switchTab('engines');return false;" style="color:#93c5fd">Compare Engines</a>`;
+    }
+
+    if (!drawer) return;
+    const showWarnDrawer = imgCount > 0 && !extCount && !hfReady && currentStudioMode === "auto";
+    const modeToRender = showWarnDrawer ? "warn_all" : currentStudioMode;
+
+    if (modeToRender === "auto") {
+      drawer.style.display = "none";
+      drawer.classList.remove("warn");
+      return;
+    }
+
+    drawer.style.display = "block";
+    drawer.classList.toggle("warn", modeToRender === "warn_all");
+
+    if (modeToRender === "external") {
+      drawer.innerHTML = `
+        <div style="font-weight:700;margin-bottom:4px">1. Best Free Quality: External .glb → Blender QA Pipeline</div>
+        <div class="muted" style="margin-bottom:8px">Generate a detailed <code>.glb</code> in your browser from your photos, then upload it in <strong>External 3D Model (.glb/.obj/.fbx)</strong> below for automatic Blender scaling, LODs, colliders &amp; Unity export.</div>
+        <div class="btn-row" style="margin:0">
+          <a class="btn primary" href="https://huggingface.co/spaces/microsoft/TRELLIS.2" target="_blank" rel="noopener">Open TRELLIS.2</a>
+          <a class="btn secondary" href="https://huggingface.co/spaces/tencent/Hunyuan3D-2mv" target="_blank" rel="noopener">Open Hunyuan3D-2mv</a>
+          <button type="button" class="btn" onclick="focusExternalModelInput()">Select Downloaded .glb</button>
+        </div>`;
+    } else if (modeToRender === "hf") {
+      drawer.innerHTML = `
+        <div style="font-weight:700;margin-bottom:4px">2. Built-In Photo-to-3D (HF ZeroGPU): <span class="badge ${hfReady ? "ok" : "warn"}">${hfReady ? `Ready (${remSec}s left)` : esc(hf.reason || "Needs Token / Reset")}</span></div>
+        <div class="muted" style="margin-bottom:8px">Token status: <strong>${hasToken ? "Saved in Vault" : "Not Set"}</strong> • Get a free Read token at <a href="https://huggingface.co/settings/tokens" target="_blank" rel="noopener" style="color:#93c5fd">huggingface.co/settings/tokens</a> and paste it right here:</div>
+        <div class="form-row" style="margin-bottom:6px">
+          <input type="password" id="studio-hf-token-input" placeholder="hf_xxxxxxxxxxxxxxxxxxxxxxxxx" style="flex:1" />
+          <button type="button" class="btn primary" onclick="saveStudioHfToken(false)">Save Token &amp; Reset</button>
+          <button type="button" class="btn secondary" onclick="resetHfQuota()">Reset Quota</button>
+          <button type="button" class="btn" onclick="switchTab('ops');switchOpsView('config');">Full Settings</button>
+        </div>
+        <div id="studio-hf-token-msg" class="muted" style="font-size:11px"></div>`;
+    } else if (modeToRender === "local") {
+      const tripoOk = Boolean(tripo.available);
+      drawer.innerHTML = `
+        <div style="font-weight:700;margin-bottom:4px">5. Offline / Local AI Mode</div>
+        <div style="margin-bottom:6px"><strong>Blender 5.3 Parametric:</strong> <span class="badge ok">Ready (₹0 Offline)</span> — Fast procedural templates with prompt colors.</div>
+        <div style="margin-bottom:6px"><strong>Local CPU TripoSR:</strong> <span class="badge ${tripoOk ? "ok" : "warn"}">${tripoOk ? "Installed & Ready" : "Not Installed"}</span> ${tripoOk ? "" : `<span class="muted">(Requires optional <code>torch</code> + <code>tsr</code>; slow on CPU without NVIDIA GPU)</span>`}</div>
+        ${tripoOk ? "" : `<div class="muted" style="font-size:11px">Optional install in venv: <code>.\\.venv\\Scripts\\pip install torch tsr</code> • Or use <a href="#" onclick="setStudioMode('external');return false;" style="color:#93c5fd">1. External .glb</a> for free high-detail GPU output.</div>`}`;
+    } else {
+      drawer.innerHTML = `
+        <div style="font-weight:700;margin-bottom:6px;color:#fbbf24">Choose how to generate from your ${imgCount} photo(s):</div>
+        <div class="btn-row" style="margin:0">
+          <button type="button" class="btn primary" onclick="setStudioMode('external')">1. Open Free TRELLIS.2 / Import .glb</button>
+          <button type="button" class="btn secondary" onclick="setStudioMode('hf')">2. Add Free HF Token / Reset Quota</button>
+          <button type="button" class="btn" onclick="setStudioMode('local')">5. Check Local Offline AI</button>
+        </div>`;
+    }
   } catch {
     // Non-fatal UI hint
   }
@@ -1140,12 +1271,12 @@ if (stageWrap) {
     if (modelFiles.length && document.getElementById("f-ext-model")) {
       const dt = new DataTransfer(); dt.items.add(modelFiles[0]);
       document.getElementById("f-ext-model").files = dt.files;
-      document.getElementById("f-backend").value = "external_import";
+      setStudioMode("external");
     }
     if (imgFiles.length && document.getElementById("f-images")) {
       const dt = new DataTransfer(); imgFiles.slice(0, 4).forEach((f) => dt.items.add(f));
       document.getElementById("f-images").files = dt.files;
-      if (!modelFiles.length) document.getElementById("f-backend").value = "hf_zerogpu";
+      if (!modelFiles.length) setStudioMode("hf");
     }
     updateStudioEngineAdvice();
     const out = document.getElementById("analyze-output");

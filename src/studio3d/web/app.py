@@ -259,7 +259,22 @@ def create_app(
     def api_save_hf_token(body: HfTokenBody) -> dict[str, Any]:
         cfg, *_ = _services()
         configured = save_hf_token(cfg, body.hf_token)
-        return {"status": "ok", "hf_token_configured": configured}
+        remaining = (
+            HuggingFaceZeroGPUBackend.reset_daily_quota(cfg)
+            if configured
+            else HuggingFaceZeroGPUBackend().get_remaining_quota_sec(cfg)
+        )
+        return {
+            "status": "ok",
+            "hf_token_configured": configured,
+            "hf_zerogpu_remaining_sec": remaining,
+        }
+
+    @app.post("/api/ai/hf-quota/reset")
+    def api_reset_hf_quota() -> dict[str, Any]:
+        cfg, *_ = _services()
+        remaining = HuggingFaceZeroGPUBackend.reset_daily_quota(cfg)
+        return {"status": "ok", "hf_zerogpu_remaining_sec": remaining}
 
     @app.post("/api/generate/analyze")
     async def api_generate_analyze(

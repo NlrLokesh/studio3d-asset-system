@@ -3,8 +3,8 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>Studio3D — Unified 3D Factory &amp; Asset Studio</title>
-  <link rel="stylesheet" href="/static/styles.css?v=0.9.6" />
+  <title>Studio3D — Unified AI 3D Platform &amp; Project Control Center</title>
+  <link rel="stylesheet" href="/static/styles.css?v=0.9.7" />
 </head>
 <body>
   <div class="shell">
@@ -13,33 +13,33 @@
         <div class="brand-badge">3D</div>
         <div>
           <h1>Studio3D</h1>
-          <p>Factory + Asset Vault (₹0)</p>
+          <p>Studio • Vault • Control Center</p>
         </div>
       </div>
+
       <nav class="nav" id="nav-links">
-        <button class="nav-btn active" data-tab="studio">1. Studio (Factory + Results)</button>
-        <button class="nav-btn" data-tab="library">2. Asset Library &amp; 3D</button>
-        <button class="nav-btn" data-tab="compare">3. Compare Assets</button>
-        <button class="nav-btn" data-tab="unity">4. Unity (NelloreExpress)</button>
-        <button class="nav-btn" data-tab="jobs">5. Jobs, Logs &amp; Errors</button>
-        <button class="nav-btn" data-tab="storage">6. Storage &amp; Backups</button>
-        <button class="nav-btn" data-tab="config">7. AI Backends &amp; Config</button>
-        <button class="nav-btn" data-tab="guide">8. Where Files Are &amp; Guide</button>
+        <button class="nav-btn active" data-tab="studio"><span>1. Studio Workspace</span></button>
+        <button class="nav-btn" data-tab="library"><span>2. Asset Vault</span></button>
+        <button class="nav-btn" data-tab="engines"><span>3. Engines &amp; Plans</span></button>
+        <button class="nav-btn" data-tab="control"><span>4. Project Control Center</span></button>
+        <div class="nav-divider"></div>
+        <button class="nav-btn" data-tab="ops"><span>System, Unity &amp; Ops</span></button>
       </nav>
+
       <div class="sidebar-footer" id="sidebar-health">Loading status...</div>
     </aside>
 
     <main class="main">
-      <!-- TAB 1: UNIFIED STUDIO (HOME STATUS + FACTORY + LIVE RESULT ASSETS) -->
+      <!-- HUB 1: CLEAN WORKSPACE (FACTORY + ENGINE ADVISOR + TRIPO-STYLE STAGE) -->
       <section class="tab active" id="tab-studio">
         <div class="header-row">
           <div>
-            <h2>Studio3D — Unified Factory &amp; Result Assets</h2>
-            <div class="muted" style="font-size:12px">Create 3D assets on the left, watch live jobs &amp; browse/preview finished results on the right.</div>
+            <h2>Studio Workspace</h2>
+            <div class="muted" style="font-size:12px">Create 3D models on the left, inspect live 3D on the right.</div>
           </div>
           <div class="btn-row" style="margin:0">
-            <button class="btn secondary" onclick="exportGithubCatalog()">Sync to GitHub Pages (docs/)</button>
-            <a class="btn" style="text-decoration:none" href="/catalog/index.html" target="_blank">Preview Public Catalog</a>
+            <button class="btn secondary" onclick="exportGithubCatalog()">Sync GitHub Pages</button>
+            <a class="btn" href="/catalog/index.html" target="_blank">Public Catalog</a>
             <button class="btn" onclick="refreshAll()">Refresh</button>
           </div>
         </div>
@@ -47,10 +47,11 @@
         <div class="grid-4" id="home-kpis"></div>
 
         <div class="grid-2 studio-split">
-          <!-- LEFT: THE FACTORY -->
           <form class="card" id="create-form">
-            <h3>The Factory — Create New 3D Asset</h3>
-            <label>Quick Asset Preset (auto-fills category &amp; real-world size)
+            <h3>Create New 3D Asset</h3>
+            <div id="studio-engine-advice" class="advice-pill">Select a category or upload photos to see the cleanest generation workflow.</div>
+
+            <label>Quick Preset (fills category &amp; real-world size)
               <select id="f-preset" onchange="applyPreset(this.value)">
                 <option value="">-- Custom / Keep Current --</option>
                 <option value="VEH|BIKE|2.05|Nellore Commuter Motorcycle">Vehicle: Motorcycle (VEH / BIKE)</option>
@@ -68,20 +69,21 @@
                 <option value="ANIM|WILD|0.85|Street Quadruped">Animal: Quadruped (ANIM / WILD)</option>
               </select>
             </label>
+
             <div class="form-row">
               <label>Category
-                <select name="category" id="f-category">
+                <select name="category" id="f-category" onchange="updateStudioEngineAdvice()">
                   <option value="VEH">VEH (Vehicles)</option>
                   <option value="BLD">BLD (Buildings)</option>
                   <option value="ENV">ENV (Roads / Environments)</option>
-                  <option value="PROP">PROP (Props / Furniture)</option>
+                  <option value="PROP">PROP (Props)</option>
                   <option value="CHAR">CHAR (Characters)</option>
                   <option value="ANIM">ANIM (Animals)</option>
                   <option value="GEN">GEN (Other)</option>
                 </select>
               </label>
               <label>Subtype
-                <input name="subtype" id="f-subtype" list="subtype-presets" value="BIKE" required />
+                <input name="subtype" id="f-subtype" list="subtype-presets" value="BIKE" oninput="updateStudioEngineAdvice()" required />
                 <datalist id="subtype-presets">
                   <option value="BIKE" /><option value="SCOOTER" /><option value="AUTO" />
                   <option value="CAR" /><option value="BUS" /><option value="TRUCK" />
@@ -90,296 +92,428 @@
                 </datalist>
               </label>
             </div>
+
             <label>Asset Name
-              <input name="name" id="f-name" placeholder="e.g., Nellore Express Passenger Train" required />
+              <input name="name" id="f-name" placeholder="e.g., Royal Enfield Bullet 350" required />
             </label>
-            <label>Text Description / Design Prompt
-              <textarea name="description" id="f-desc" rows="2" placeholder="Describe vehicle type, proportions, paint color, features..."></textarea>
+
+            <label>Design Prompt / Notes
+              <textarea name="description" id="f-desc" rows="2" placeholder="Describe style, finish, features..."></textarea>
             </label>
-            <div class="btn-row" style="margin-bottom:8px">
-              <button type="button" class="btn" style="font-size:12px" onclick="copyIdealImagePrompt()">Copy Ideal Image-AI Prompt</button>
-            </div>
+
             <div class="form-row">
-              <label>Reference Photo (turnaround sheets auto-crop to hero view)
-                <input type="file" name="images" id="f-images" accept="image/*" multiple />
+              <label>Photos / Multi-View (PNG/JPG/WEBP)
+                <input type="file" name="images" id="f-images" accept="image/*" multiple onchange="updateStudioEngineAdvice()" />
               </label>
-              <label>View Angles (comma-separated)
-                <input name="view_angles" id="f-views" placeholder="side,front_3q,rear_3q" />
-              </label>
-            </div>
-            <div class="form-row">
-              <label>External AI Model (.glb/.obj/.fbx from TRELLIS.2)
-                <input type="file" name="external_model" id="f-ext-model" accept=".glb,.gltf,.obj,.fbx" />
-              </label>
-              <label>Target Length (meters)
-                <input type="number" step="0.01" name="target_length_m" id="f-length" placeholder="2.05" />
+              <label>External 3D Model (.glb/.obj/.fbx)
+                <input type="file" name="external_model" id="f-ext-model" accept=".glb,.gltf,.obj,.fbx" onchange="updateStudioEngineAdvice()" />
               </label>
             </div>
-            <div class="form-row">
-              <label>Generation Method
-                <select name="preferred_backend" id="f-backend">
-                  <option value="">Auto Select (Free-First)</option>
-                  <option value="blender_parametric">Offline Blender Parametric</option>
-                  <option value="external_import">External Model Import (.glb/.obj)</option>
-                  <option value="hf_zerogpu">HF ZeroGPU Photo-to-3D (Free TRELLIS / Image-to-3D)</option>
-                </select>
-              </label>
-              <label>Tags (comma-separated)
-                <input name="tags" id="f-tags" placeholder="train,express,nellore" />
-              </label>
-            </div>
-            <div class="form-row">
-              <label>Bake Resolution
-                <select name="bake_resolution">
-                  <option value="256">256 px (Fast)</option>
-                  <option value="512" selected>512 px (Balanced)</option>
-                  <option value="1024">1024 px (Android Production)</option>
-                </select>
-              </label>
-              <label>Cycles Samples
-                <input type="number" name="bake_samples" value="8" min="2" max="64" />
-              </label>
-              <label class="checkbox-label">
-                <input type="checkbox" name="allow_cloud" value="true" checked /> Allow Free Cloud
-              </label>
-            </div>
+
+            <details class="compact-box">
+              <summary>Advanced Options (Views, Scale, Tags, Bake Settings &amp; Prompt Helper)</summary>
+              <div style="margin-top:8px">
+                <div class="btn-row" style="margin-bottom:8px">
+                  <button type="button" class="btn" onclick="copyIdealImagePrompt()">Copy Ideal Studio Image Prompt</button>
+                  <button type="button" class="btn" onclick="checkDuplicateUpload()">Check SHA-256 Duplicate</button>
+                </div>
+                <div class="form-row">
+                  <label>View Angles (comma-separated)
+                    <input name="view_angles" id="f-views" placeholder="side,front_3q,rear_3q" />
+                  </label>
+                  <label>Target Length (meters)
+                    <input type="number" step="0.01" name="target_length_m" id="f-length" placeholder="2.05" />
+                  </label>
+                </div>
+                <div class="form-row">
+                  <label>Generation Engine
+                    <select name="preferred_backend" id="f-backend">
+                      <option value="">Auto Select (Free-First)</option>
+                      <option value="blender_parametric">Offline Blender Parametric</option>
+                      <option value="external_import">External Model Import (.glb/.obj)</option>
+                      <option value="hf_zerogpu">HF ZeroGPU Photo-to-3D (TRELLIS / Hunyuan2mv)</option>
+                    </select>
+                  </label>
+                  <label>Tags
+                    <input name="tags" id="f-tags" placeholder="bike,nellore,cruiser" />
+                  </label>
+                </div>
+                <div class="form-row">
+                  <label>Bake Resolution
+                    <select name="bake_resolution">
+                      <option value="256">256 px (Fast)</option>
+                      <option value="512" selected>512 px (Balanced)</option>
+                      <option value="1024">1024 px (Android Production)</option>
+                    </select>
+                  </label>
+                  <label>Cycles Samples
+                    <input type="number" name="bake_samples" value="8" min="2" max="64" />
+                  </label>
+                  <label class="checkbox-label">
+                    <input type="checkbox" name="allow_cloud" value="true" checked /> Allow Free Cloud
+                  </label>
+                </div>
+              </div>
+            </details>
+
             <div class="btn-row">
               <button type="button" class="btn secondary" onclick="runAnalyze()">1. Analyze + Compare Real World</button>
               <button type="submit" class="btn primary">2. Generate &amp; Save Asset</button>
             </div>
-            <div id="analyze-output" class="output-box" style="margin-top:10px;max-height:170px">
-              Pick a preset or upload photos/.glb, then click <strong>Analyze + Compare Real World</strong> or <strong>Generate &amp; Save Asset</strong>.
+            <div id="analyze-output" class="output-box" style="margin-top:10px;max-height:150px">
+              Ready. Pick a preset or upload photos/.glb cleanly above.
             </div>
             <div id="real-world-matches" style="margin-top:8px"></div>
-            <div class="muted" style="font-size:11px;margin-top:8px">
-              <strong>Best Photo Input:</strong> Single clear PNG/JPG/WEBP photo (plain backdrop) or clean grid sheet (auto-crops colored profile/3Q view). Callout blueprint diagrams are best sent to <strong>Antigravity</strong> via connected MCP (<code>studio3d mcp</code>).
-            </div>
           </form>
 
-          <!-- RIGHT: TRIPO-STYLE LIVE 3D VIEWPORT & VAULT STRIP -->
+          <!-- RIGHT: TRIPO-STYLE LIVE 3D STAGE -->
           <div class="card" id="studio-stage-wrap">
             <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:8px;flex-wrap:wrap;gap:6px">
               <div>
-                <h3 style="margin:0">3D Studio Stage &amp; Vault (<span id="studio-count">0</span>)</h3>
-                <div class="muted" style="font-size:11px">Drag &amp; drop a photo or .glb onto the 3D stage, or click any asset below.</div>
+                <h3 style="margin:0">3D Studio Stage (<span id="studio-count">0</span> Assets)</h3>
+                <div class="muted" style="font-size:11px">Drop photos or .glb directly here, or select a Vault asset below.</div>
               </div>
               <span id="live-job-pill" class="badge">Idle</span>
             </div>
             <div id="studio-quick-preview" style="margin-bottom:12px"></div>
             <div class="search-bar" style="margin-bottom:8px;padding:7px;background:#10151f;border-radius:8px;border:1px solid var(--border)">
-              <input id="studio-search" placeholder="Filter Vault (husky, bullet, train, BLD-HOUSE-000001)..." oninput="renderStudioResults()" />
+              <input id="studio-search" placeholder="Filter Vault (bullet, husky, AST-000001, VEH-BIKE-000002)..." oninput="renderStudioResults()" />
             </div>
             <div id="studio-results-grid" class="studio-grid"></div>
           </div>
         </div>
       </section>
 
-      <!-- TAB 2: ASSET LIBRARY, DEEP SEARCH, DETAILS, 3D PREVIEW, VERSIONS, EXPORT -->
+      <!-- HUB 2: PERMANENT ASSET VAULT, PROJECTS, COLLECTIONS, ARCHIVE & COMPARE -->
       <section class="tab" id="tab-library">
         <div class="header-row">
-          <h2>Permanent Asset Library &amp; 3D Inspector</h2>
+          <div>
+            <h2>Permanent Central Asset Vault</h2>
+            <div class="muted" style="font-size:12px">UUID + AST &amp; Semantic IDs • Immutable Versions • Project Reuse &amp; Where-Used</div>
+          </div>
           <div class="btn-row" style="margin:0">
-            <button class="btn secondary" onclick="exportGithubCatalog()">Build GitHub Pages Catalog (docs/)</button>
-            <a class="btn" style="text-decoration:none" href="/catalog/index.html" target="_blank">Open Public Catalog View</a>
+            <button class="btn secondary" onclick="exportGithubCatalog()">Build Docs Showcase</button>
+            <a class="btn" href="/catalog/index.html" target="_blank">Open Showcase</a>
           </div>
         </div>
+
         <div class="card search-bar">
-          <input id="s-query" placeholder="Search keywords, names, tags..." />
-          <input id="s-id" placeholder="Asset ID (VEH-BIKE-000001)" />
-          <select id="s-cat">
+          <input id="s-query" placeholder="Search keywords, AST ID, tags..." />
+          <input id="s-id" placeholder="Asset / AST ID" style="max-width:165px" />
+          <select id="s-cat" style="max-width:125px">
             <option value="">All Categories</option>
-            <option value="VEH">VEH</option>
-            <option value="BLD">BLD</option>
-            <option value="ENV">ENV</option>
-            <option value="PROP">PROP</option>
-            <option value="CHAR">CHAR</option>
-            <option value="ANIM">ANIM</option>
-            <option value="GEN">GEN</option>
+            <option value="VEH">VEH</option><option value="BLD">BLD</option>
+            <option value="ENV">ENV</option><option value="PROP">PROP</option>
+            <option value="CHAR">CHAR</option><option value="ANIM">ANIM</option><option value="GEN">GEN</option>
           </select>
-          <input id="s-proj" placeholder="Project (NelloreExpress)" />
-          <select id="s-state">
+          <input id="s-proj" placeholder="Project (NelloreExpress)" style="max-width:165px" />
+          <select id="s-collection" style="max-width:155px">
+            <option value="">All Collections</option>
+          </select>
+          <select id="s-state" style="max-width:135px">
             <option value="">Any QA State</option>
             <option value="APPROVED">APPROVED</option>
             <option value="QA_PENDING">QA_PENDING</option>
             <option value="QA_FAILED">QA_FAILED</option>
           </select>
+          <label class="checkbox-label" style="margin:0;white-space:nowrap"><input type="checkbox" id="s-fav" /> Favorites</label>
+          <label class="checkbox-label" style="margin:0;white-space:nowrap"><input type="checkbox" id="s-archived" /> Archived</label>
           <button class="btn primary" onclick="searchAssets()">Search</button>
         </div>
+
         <div class="grid-2 library-split">
           <div class="card">
-            <h3>Registered Assets (<span id="asset-count">0</span>)</h3>
+            <h3>Vault Assets (<span id="asset-count">0</span>)</h3>
+            <details class="compact-box" style="margin-bottom:10px">
+              <summary>Manage Projects &amp; Collections (PRJ / COL)</summary>
+              <div style="margin-top:8px">
+                <div class="form-row" style="margin-bottom:6px">
+                  <input id="new-proj-name" placeholder="New project name..." style="flex:1" />
+                  <button class="btn" onclick="createProjectUI()">+ Project</button>
+                </div>
+                <div class="form-row">
+                  <input id="new-col-name" placeholder="New collection name..." style="flex:1" />
+                  <button class="btn" onclick="createCollectionUI()">+ Collection</button>
+                </div>
+              </div>
+            </details>
             <div id="asset-list" class="list-stack"></div>
           </div>
+
           <div class="card" id="asset-detail-card">
-            <h3>Asset Details, 3D Preview, Versions &amp; Export</h3>
-            <div id="asset-detail-empty" class="muted">Select an asset on the left to inspect its 3D preview, SHA-256 files, version history, QA report, and export controls.</div>
+            <h3>Asset Details, 3D Viewer, Reuse &amp; Versions</h3>
+            <div id="asset-detail-empty" class="muted">Select an asset on the left to inspect its 3D model, Where-Used links, SHA-256 checksums, versions, and Unity export controls.</div>
             <div id="asset-detail-body" style="display:none"></div>
           </div>
         </div>
       </section>
 
-      <!-- TAB 3: ASSET COMPARISON -->
-      <section class="tab" id="tab-compare">
-        <div class="header-row"><h2>Asset &amp; Version Comparison</h2></div>
-        <div class="card search-bar">
-          <input id="cmp-left-id" placeholder="Left Asset ID (e.g. VEH-BIKE-000001)" />
-          <input id="cmp-left-ver" placeholder="Version (optional, e.g. v001)" />
-          <input id="cmp-right-id" placeholder="Right Asset ID" />
-          <input id="cmp-right-ver" placeholder="Version (optional)" />
-          <button class="btn primary" onclick="compareAssets()">Compare</button>
-        </div>
-        <div id="compare-result" class="grid-2"></div>
-      </section>
-
-      <!-- TAB 4: UNITY PROJECT MANAGEMENT -->
-      <section class="tab" id="tab-unity">
+      <!-- HUB 3: ENGINES, EXTERNAL LINKS, PLANS, QUOTAS & LIVE RESET TIMERS -->
+      <section class="tab" id="tab-engines">
         <div class="header-row">
-          <h2>Unity Project Management (NelloreExpress)</h2>
-          <button class="btn" onclick="loadUnityStatus()">Refresh Unity Status</button>
-        </div>
-        <div class="grid-2">
-          <div class="card">
-            <h3>Unity Environment &amp; Staged Assets</h3>
-            <div id="unity-status-box"></div>
-            <div class="form-row" style="margin-top:14px">
-              <input id="u-asset-id" value="VEH-BIKE-000001" placeholder="Approved Asset ID" />
-              <button class="btn secondary" onclick="integrateUnity(false)">Stage Isolated Prefab</button>
-              <button class="btn primary" onclick="integrateUnity(true)">Stage + Run Unity Batchmode Verify</button>
-            </div>
-            <div id="unity-action-out" class="output-box" style="margin-top:10px"></div>
+          <div>
+            <h2>Engines, External Sources, Plans &amp; Live Timers</h2>
+            <div class="muted" style="font-size:12px">Clear recommendations for best output, official source links, active quotas &amp; countdown timers.</div>
           </div>
-          <div class="card">
-            <h3>Latest Sandbox Physics Verification Report</h3>
-            <pre id="unity-report-pre" class="code-block">Loading...</pre>
-          </div>
+          <button class="btn" onclick="loadEnginesOverview()">Refresh Plans</button>
         </div>
-      </section>
 
-      <!-- TAB 5: JOB QUEUE, LOGS, ERRORS -->
-      <section class="tab" id="tab-jobs">
-        <div class="header-row">
-          <h2>Job Queue, Processing Logs &amp; Error Reports</h2>
-          <button class="btn" onclick="loadOpsTabs()">Refresh</button>
-        </div>
-        <div class="card" style="margin-bottom:16px">
-          <h3>Job Queue</h3>
-          <div id="jobs-table-wrap"></div>
-        </div>
-        <div class="grid-2">
-          <div class="card">
-            <h3>Error Reports (Failed Jobs / QA Failures / Log Errors)</h3>
-            <pre id="errors-pre" class="code-block"></pre>
-          </div>
-          <div class="card">
-            <h3>Processing Logs (studio3d.log tail)</h3>
-            <pre id="logs-pre" class="code-block"></pre>
-          </div>
-        </div>
-      </section>
+        <div class="grid-2" id="plans-timer-grid"></div>
 
-      <!-- TAB 6: STORAGE & BACKUPS -->
-      <section class="tab" id="tab-storage">
-        <div class="header-row">
-          <h2>Storage Management, Backup &amp; Recovery</h2>
-          <button class="btn" onclick="loadStorageAndBackups()">Refresh</button>
-        </div>
-        <div class="grid-2">
-          <div class="card">
-            <h3>Vault Storage Breakdown</h3>
-            <div id="storage-box"></div>
-            <div class="btn-row" style="margin-top:10px">
-              <button class="btn secondary" onclick="cleanStaging()">Clean Temporary Staging</button>
-              <button class="btn" onclick="auditVault()">Audit Vault SHA-256</button>
-              <button class="btn" onclick="reindexVault()">Reindex DB From Disk</button>
-            </div>
-            <pre id="staging-out" class="output-box" style="margin-top:8px;max-height:180px"></pre>
+        <div class="card" style="margin-bottom:14px">
+          <h3>Recommended 3D Generation Engines &amp; External Ultra Sources</h3>
+          <div class="muted" style="font-size:12px;margin-bottom:10px">
+            Use built-in free multi-view for fast automated generation, OR use external web links like Microsoft TRELLIS.2 to download a high-detail <code>.glb</code> and drop it into Workspace for Blender Quadriflow &amp; Unity optimization.
           </div>
-          <div class="card">
-            <h3>Database &amp; Metadata Snapshots</h3>
-            <div class="btn-row">
-              <input id="bk-label" value="dashboard" placeholder="Snapshot label" />
-              <button class="btn primary" onclick="createBackup()">Create Verified Snapshot</button>
-            </div>
-            <div id="backups-list" class="list-stack" style="margin-top:12px"></div>
-          </div>
+          <div class="grid-2" id="engines-directory-grid"></div>
         </div>
-      </section>
 
-      <!-- TAB 7: AI MODELS, SYSTEM HEALTH & CONFIG -->
-      <section class="tab" id="tab-config">
-        <div class="header-row">
-          <h2>AI Model Management, Health &amp; Configuration</h2>
-          <button class="btn" onclick="loadConfigAndAI()">Refresh</button>
-        </div>
-        <div class="grid-2">
-          <div class="card">
-            <h3>AI &amp; Procedural Backends (Free-First)</h3>
-            <div id="ai-backends-box"></div>
-            <div style="margin-top:12px;padding-top:10px;border-top:1px solid var(--border)">
-              <h3 style="margin-bottom:6px">Free Hugging Face Token (Unlocks 360° TRELLIS &amp; Multi-View)</h3>
-              <div class="muted" style="font-size:11px;margin-bottom:8px">Stored only inside <code>D:\3DAssetVault\staging\hf_token.json</code> (never saved to Git). Get a ₹0 token at <code>huggingface.co/settings/tokens</code>.</div>
-              <div class="form-row">
-                <input type="password" id="hf-token-input" placeholder="hf_xxxxxxxxxxxxxxxxxxxxxxxxx" style="flex:1" />
-                <button type="button" class="btn primary" onclick="saveHfToken(false)">Save Token</button>
-                <button type="button" class="btn" onclick="saveHfToken(true)">Clear</button>
-              </div>
-              <div id="hf-token-msg" class="muted" style="font-size:11px;margin-top:6px"></div>
-            </div>
-            <h3 style="margin-top:16px">Environment Health</h3>
-            <div id="health-details" class="kv-list"></div>
-          </div>
-          <div class="card">
-            <h3>System Configuration</h3>
-            <form id="cfg-form">
-              <div id="cfg-readonly" class="kv-list"></div>
-              <label>Log Level
-                <select id="cfg-log-level">
-                  <option value="DEBUG">DEBUG</option><option value="INFO">INFO</option>
-                  <option value="WARNING">WARNING</option><option value="ERROR">ERROR</option>
+        <details class="card compact-box">
+          <summary>Configure or Update Active Subscription / Quota / Expiry Dates</summary>
+          <form id="plan-upsert-form" style="margin-top:12px">
+            <div class="form-row">
+              <label>Provider
+                <select id="pl-key">
+                  <option value="hf_zerogpu">Hugging Face ZeroGPU</option>
+                  <option value="tripo_v3">Tripo v3 API</option>
+                  <option value="meshy_v2">Meshy API v2</option>
+                  <option value="cloud_gpu">Modal / RunPod GPU</option>
                 </select>
               </label>
-              <label>HF ZeroGPU Daily Quota Cap (seconds)
-                <input type="number" id="cfg-hf-quota" min="0" max="3600" />
+              <label>Plan Tier Name
+                <input id="pl-name" placeholder="e.g., HF PRO (25m/day) or Meshy Pro" required />
               </label>
-              <label>Max Backup Snapshots Retained
-                <input type="number" id="cfg-max-snaps" min="1" max="100" />
+              <label>Quota Unit
+                <select id="pl-unit">
+                  <option value="sec">GPU Seconds</option>
+                  <option value="credits">Credits</option>
+                  <option value="usd_cents">USD Cents</option>
+                </select>
               </label>
-              <label class="checkbox-label">
-                <input type="checkbox" id="cfg-offline-fallback" /> Prefer Offline Fallback Automatically
-              </label>
-              <button type="submit" class="btn primary" style="margin-top:10px">Save Configuration</button>
-              <div id="cfg-save-msg" class="muted" style="margin-top:6px"></div>
-            </form>
-          </div>
-        </div>
+            </div>
+            <div class="form-row">
+              <label>Quota Limit <input type="number" id="pl-limit" value="1500" min="0" /></label>
+              <label>Quota Used <input type="number" id="pl-used" value="0" min="0" /></label>
+              <label>Monthly Cost (USD) <input type="number" step="0.01" id="pl-cost" value="0" /></label>
+            </div>
+            <div class="form-row">
+              <label>Next Reset Timestamp (ISO / Local DateTime) <input type="datetime-local" id="pl-reset" /></label>
+              <label>Plan Expiry / Renewal Date <input type="datetime-local" id="pl-expiry" /></label>
+              <label class="checkbox-label"><input type="checkbox" id="pl-paid" /> Paid Subscription</label>
+              <label class="checkbox-label"><input type="checkbox" id="pl-active" checked /> Active</label>
+            </div>
+            <label>Notes <input id="pl-notes" placeholder="Plan terms, limits, or rollover notes..." /></label>
+            <button type="submit" class="btn primary">Save Plan &amp; Update Countdown</button>
+          </form>
+        </details>
       </section>
 
-      <!-- TAB 8: WHERE FILES ARE & HOW TO USE -->
-      <section class="tab" id="tab-guide">
-        <div class="header-row"><h2>Where Everything Lives &amp; How to Use Studio3D</h2></div>
-        <div class="grid-2">
-          <div class="card">
-            <h3>1. Folder &amp; Website Map</h3>
-            <div class="kv-list">
-              <div class="kv-row"><span class="kv-k">Local Factory + Library Website</span><span>http://127.0.0.1:8765 (via Launch_Studio3D_Dashboard.bat)</span></div>
-              <div class="kv-row"><span class="kv-k">Public Searchable GitHub Pages Site</span><span>https://nlrlokesh.github.io/studio3d-asset-system/</span></div>
-              <div class="kv-row"><span class="kv-k">Workspace Code &amp; Docs</span><span>c:\Users\nello\OneDrive\Desktop\doubt anti grav</span></div>
-              <div class="kv-row"><span class="kv-k">Permanent 3D Asset Vault</span><span>D:\3DAssetVault (189+ GB free, outside OneDrive)</span></div>
-              <div class="kv-row"><span class="kv-k">Unity Game Project</span><span>D:\NelloreGame (isolated Assets\_Project\Studio3D_Imported\)</span></div>
+      <!-- HUB 4: PROJECT CONTROL CENTER (ALL 14 MODULES, PHASES 1-8, VERIFIER ENGINE) -->
+      <section class="tab" id="tab-control">
+        <div class="header-row">
+          <div>
+            <h2>Project Control Center — Live Verified Roadmap</h2>
+            <div class="muted" style="font-size:12px">Evidence-backed tracker separating Implementation % from Verified Complete % across Phases 1–8.</div>
+          </div>
+          <div class="btn-row" style="margin:0">
+            <button class="btn secondary" onclick="runControlVerification('quick')">Run Quick Verify (~1s)</button>
+            <button class="btn primary" onclick="runControlVerification('full')">Run Full Pytest + QA Verify</button>
+            <button class="btn" onclick="discoverControlTasks()">Discover New Tasks</button>
+          </div>
+        </div>
+
+        <div class="grid-4" id="cc-kpis"></div>
+        <div id="cc-verify-msg" class="muted" style="font-size:12px;margin-bottom:10px"></div>
+
+        <div class="sub-pills" id="cc-module-pills">
+          <button class="pill-btn active" onclick="switchCCView('roadmap', this)">1. Master Roadmap &amp; Checklist (Phases 1–8)</button>
+          <button class="pill-btn" onclick="switchCCView('ai_tech', this)">2. AI Tech Roadmap</button>
+          <button class="pill-btn" onclick="switchCCView('quality_3d', this)">3. 3D Quality Standards</button>
+          <button class="pill-btn" onclick="switchCCView('asset_library', this)">4. Asset Library</button>
+          <button class="pill-btn" onclick="switchCCView('marketplace', this)">5. Marketplace</button>
+          <button class="pill-btn" onclick="switchCCView('infrastructure', this)">6. Infrastructure</button>
+          <button class="pill-btn" onclick="switchCCView('testing', this)">7. Testing &amp; Evidence</button>
+          <button class="pill-btn" onclick="switchCCView('pending', this)">8. Pending</button>
+          <button class="pill-btn" onclick="switchCCView('blockers', this)">9. Blockers</button>
+          <button class="pill-btn" onclick="switchCCView('gates', this)">10. Founder Gates</button>
+          <button class="pill-btn" onclick="switchCCView('history', this)">11. Audit History</button>
+        </div>
+
+        <div id="cc-filter-bar" class="card search-bar">
+          <input id="cc-search" placeholder="Search tasks, phases, IDs..." oninput="renderControlCenterView()" />
+          <select id="cc-status-filter" onchange="renderControlCenterView()" style="max-width:230px">
+            <option value="">All Statuses</option>
+            <option value="VERIFIED_COMPLETE">VERIFIED COMPLETE</option>
+            <option value="IMPLEMENTED_NOT_VERIFIED">IMPLEMENTED — NOT VERIFIED</option>
+            <option value="IN_PROGRESS">IN PROGRESS</option>
+            <option value="BLOCKED">BLOCKED</option>
+            <option value="NEEDS_REVIEW">NEEDS REVIEW</option>
+            <option value="NOT_STARTED">NOT STARTED / PLANNED</option>
+          </select>
+        </div>
+
+        <div id="cc-main-body"></div>
+      </section>
+
+      <!-- HUB 5: SYSTEM, UNITY, COMPARE, JOBS, BACKUPS, HF TOKEN & CONFIG -->
+      <section class="tab" id="tab-ops">
+        <div class="header-row">
+          <h2>System, Unity Bridge, Compare, Backups &amp; Vault Secrets</h2>
+        </div>
+
+        <div class="sub-pills">
+          <button class="pill-btn active" onclick="switchOpsView('unity', this)">Unity 6 Bridge</button>
+          <button class="pill-btn" onclick="switchOpsView('compare', this)">Compare Assets A/B</button>
+          <button class="pill-btn" onclick="switchOpsView('jobs', this)">Jobs, Logs &amp; Errors</button>
+          <button class="pill-btn" onclick="switchOpsView('storage', this)">Storage &amp; Backups</button>
+          <button class="pill-btn" onclick="switchOpsView('config', this)">Config &amp; Free HF Token</button>
+          <button class="pill-btn" onclick="switchOpsView('guide', this)">Paths &amp; Guide</button>
+        </div>
+
+        <div class="sub-panel active" id="ops-unity">
+          <div class="grid-2">
+            <div class="card">
+              <h3>Unity Environment &amp; Staged Assets (NelloreExpress)</h3>
+              <div id="unity-status-box"></div>
+              <div class="form-row" style="margin-top:12px">
+                <input id="u-asset-id" value="VEH-BIKE-000001" placeholder="Approved Asset ID" />
+                <button class="btn secondary" onclick="integrateUnity(false)">Stage Isolated Prefab</button>
+                <button class="btn primary" onclick="integrateUnity(true)">Stage + Run Unity Verify</button>
+              </div>
+              <div id="unity-action-out" class="output-box" style="margin-top:10px"></div>
+            </div>
+            <div class="card">
+              <h3>Latest Sandbox Physics Verification Report</h3>
+              <pre id="unity-report-pre" class="code-block">Loading...</pre>
             </div>
           </div>
-          <div class="card">
-            <h3>2. How to Add Any New Asset &amp; Sync Online</h3>
-            <ol style="line-height:1.7;padding-left:18px;margin:0">
-              <li>Open <strong>1. Studio (Factory + Results)</strong>.</li>
-              <li>Pick a built-in preset (Motorcycle, Auto, Car, Bus, Truck, Train, House, Road, Tree, Chair, NPC, Animal) <em>OR</em> download a free AI <code>.glb</code> from Hugging Face <code>microsoft/TRELLIS.2</code> and attach it under <strong>External AI Model</strong>.</li>
-              <li>Click <strong>2. Generate &amp; Save Asset</strong>. Wait ~15s — watch the right panel update automatically with the new asset!</li>
-              <li>Click <strong>Sync to GitHub Pages (docs/)</strong> at the top, then push in PowerShell:<br /><code>git add docs; git commit -m "Update catalog"; git push</code></li>
-            </ol>
+        </div>
+
+        <div class="sub-panel" id="ops-compare">
+          <div class="card search-bar">
+            <input id="cmp-left-id" placeholder="Left Asset ID (e.g. VEH-BIKE-000001)" />
+            <input id="cmp-left-ver" placeholder="Version (optional)" style="max-width:130px" />
+            <input id="cmp-right-id" placeholder="Right Asset ID" />
+            <input id="cmp-right-ver" placeholder="Version (optional)" style="max-width:130px" />
+            <button class="btn primary" onclick="compareAssets()">Compare Side-by-Side</button>
+          </div>
+          <div id="compare-result" class="grid-2"></div>
+        </div>
+
+        <div class="sub-panel" id="ops-jobs">
+          <div class="card" style="margin-bottom:14px">
+            <div class="header-row" style="margin-bottom:8px">
+              <h3 style="margin:0">Job Queue</h3>
+              <button class="btn" onclick="loadOpsTabs()">Refresh</button>
+            </div>
+            <div id="jobs-table-wrap"></div>
+          </div>
+          <div class="grid-2">
+            <div class="card"><h3>Errors &amp; QA Failures</h3><pre id="errors-pre" class="code-block"></pre></div>
+            <div class="card"><h3>Studio3D Logs Tail</h3><pre id="logs-pre" class="code-block"></pre></div>
+          </div>
+        </div>
+
+        <div class="sub-panel" id="ops-storage">
+          <div class="grid-2">
+            <div class="card">
+              <h3>Vault Storage Breakdown</h3>
+              <div id="storage-box"></div>
+              <div class="btn-row" style="margin-top:10px">
+                <button class="btn secondary" onclick="cleanStaging()">Clean Temporary Staging</button>
+                <button class="btn" onclick="auditVault()">Audit Vault SHA-256</button>
+                <button class="btn" onclick="reindexVault()">Reindex DB From Disk</button>
+              </div>
+              <pre id="staging-out" class="output-box" style="margin-top:8px;max-height:170px"></pre>
+            </div>
+            <div class="card">
+              <h3>Database Snapshots &amp; Recovery</h3>
+              <div class="btn-row">
+                <input id="bk-label" value="dashboard" placeholder="Snapshot label" />
+                <button class="btn primary" onclick="createBackup()">Create Verified Snapshot</button>
+              </div>
+              <div id="backups-list" class="list-stack" style="margin-top:12px"></div>
+            </div>
+          </div>
+        </div>
+
+        <div class="sub-panel" id="ops-config">
+          <div class="grid-2">
+            <div class="card">
+              <h3>Free Hugging Face Token (Vault-Only Storage)</h3>
+              <div id="ai-backends-box"></div>
+              <div style="margin-top:12px;padding-top:10px;border-top:1px solid var(--border)">
+                <div class="muted" style="font-size:11px;margin-bottom:8px">Stored strictly inside <code>D:\3DAssetVault\staging\hf_token.json</code> (never in Git). Unlock 360° TRELLIS &amp; Hunyuan2mv multi-view at ₹0.</div>
+                <div class="form-row">
+                  <input type="password" id="hf-token-input" placeholder="hf_xxxxxxxxxxxxxxxxxxxxxxxxx" style="flex:1" />
+                  <button type="button" class="btn primary" onclick="saveHfToken(false)">Save Token</button>
+                  <button type="button" class="btn" onclick="saveHfToken(true)">Clear</button>
+                </div>
+                <div id="hf-token-msg" class="muted" style="font-size:11px;margin-top:6px"></div>
+              </div>
+              <h3 style="margin-top:14px">Environment Health</h3>
+              <div id="health-details" class="kv-list"></div>
+            </div>
+            <div class="card">
+              <h3>System Configuration</h3>
+              <form id="cfg-form">
+                <div id="cfg-readonly" class="kv-list"></div>
+                <label>Log Level
+                  <select id="cfg-log-level">
+                    <option value="DEBUG">DEBUG</option><option value="INFO">INFO</option>
+                    <option value="WARNING">WARNING</option><option value="ERROR">ERROR</option>
+                  </select>
+                </label>
+                <label>HF ZeroGPU Daily Quota Cap (seconds)
+                  <input type="number" id="cfg-hf-quota" min="0" max="3600" />
+                </label>
+                <label>Max Backup Snapshots Retained
+                  <input type="number" id="cfg-max-snaps" min="1" max="100" />
+                </label>
+                <label class="checkbox-label">
+                  <input type="checkbox" id="cfg-offline-fallback" /> Prefer Offline Fallback Automatically
+                </label>
+                <button type="submit" class="btn primary" style="margin-top:10px">Save Configuration</button>
+                <div id="cfg-save-msg" class="muted" style="margin-top:6px"></div>
+              </form>
+            </div>
+          </div>
+        </div>
+
+        <div class="sub-panel" id="ops-guide">
+          <div class="grid-2">
+            <div class="card">
+              <h3>Folder &amp; Website Map</h3>
+              <div class="kv-list">
+                <div class="kv-row"><span class="kv-k">Local Studio Dashboard</span><span>http://127.0.0.1:8765</span></div>
+                <div class="kv-row"><span class="kv-k">Workspace Code &amp; Docs</span><span>c:\Users\nello\OneDrive\Desktop\doubt anti grav</span></div>
+                <div class="kv-row"><span class="kv-k">Permanent 3D Asset Vault</span><span>D:\3DAssetVault (outside OneDrive)</span></div>
+                <div class="kv-row"><span class="kv-k">Unity Project</span><span>D:\NelloreGame</span></div>
+              </div>
+            </div>
+            <div class="card">
+              <h3>Recommended Workflow for Best 3D Quality</h3>
+              <ol style="line-height:1.65;padding-left:18px;margin:0">
+                <li>Check <strong>Engines &amp; Plans</strong> for live quota timers and best source recommendations.</li>
+                <li>For best organic/custom shapes, use 2–4 clean studio angles (solid <code>#808080</code> backdrop) or import an external <code>TRELLIS.2</code> <code>.glb</code>.</li>
+                <li>Inspect in <strong>Textured / Clay / Wireframe</strong> on the stage, then review <strong>Asset Vault</strong> versions and export to Unity 6 URP.</li>
+              </ol>
+            </div>
           </div>
         </div>
       </section>
     </main>
+  </div>
+
+  <!-- TASK DETAIL & EVIDENCE MODAL FOR PROJECT CONTROL CENTER -->
+  <div class="modal-backdrop" id="task-modal">
+    <div class="modal-card">
+      <div class="header-row">
+        <h3 id="modal-task-title" style="margin:0">Task Detail</h3>
+        <button class="btn" onclick="closeTaskModal()">Close</button>
+      </div>
+      <div id="modal-task-body">Loading...</div>
+    </div>
   </div>
 
   <script type="importmap">
@@ -390,6 +524,6 @@
     }
   }
   </script>
-  <script type="module" src="/static/app.js?v=0.9.6"></script>
+  <script type="module" src="/static/app.js?v=0.9.7"></script>
 </body>
 </html>

@@ -14,6 +14,8 @@ from fastapi.responses import FileResponse, HTMLResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 
+from studio3d.control_center.service import ControlCenterService
+from studio3d.core.checksums import compute_sha256
 from studio3d.core.config import find_repo_root, load_config
 from studio3d.core.exceptions import Studio3DError
 from studio3d.core.jobs import JobManager
@@ -21,6 +23,7 @@ from studio3d.core.logging_setup import configure_logging, get_logger
 from studio3d.core.models import JobStatus, LifecycleState, StudioConfig
 from studio3d.core.pipeline import ProductionPipeline
 from studio3d.generation.backends import HuggingFaceZeroGPUBackend
+from studio3d.generation.engine_advisor import EngineRegistryService
 from studio3d.generation.hf_auth import resolve_hf_token, save_hf_token
 from studio3d.generation.intake import AssetRequest
 from studio3d.generation.real_world_matcher import (
@@ -78,6 +81,60 @@ class PolyHavenImportBody(BaseModel):
 
 class HfTokenBody(BaseModel):
     hf_token: str = ""
+
+
+class FavoriteBody(BaseModel):
+    favorite: bool = True
+
+
+class ArchiveBody(BaseModel):
+    reason: str = ""
+
+
+class ProjectCreateBody(BaseModel):
+    name: str
+    target_engine: str = "Unity6_URP"
+    description: str = ""
+
+
+class ProjectLinkBody(BaseModel):
+    project_name: str
+    version_tag: Optional[str] = None
+    notes: str = ""
+
+
+class CollectionCreateBody(BaseModel):
+    name: str
+    description: str = ""
+
+
+class CollectionAddBody(BaseModel):
+    asset_id: str
+
+
+class EnginePlanBody(BaseModel):
+    provider_key: str
+    plan_name: str
+    is_paid: bool = False
+    is_active: bool = True
+    quota_unit: str = "credits"
+    quota_limit: int = 1000
+    quota_used: int = 0
+    reset_interval: str = "MONTHLY_NON_ROLLING"
+    quota_resets_at: Optional[str] = None
+    plan_expires_at: Optional[str] = None
+    monthly_cost_usd: float = 0.0
+    notes: str = ""
+
+
+class VerifyRunBody(BaseModel):
+    scope: str = "quick"  # quick | full | task
+    task_id: Optional[str] = None
+
+
+class GateDecisionBody(BaseModel):
+    decision: str
+    notes: str = ""
 
 
 def _dir_size_bytes(path: Path) -> tuple[int, int]:
@@ -355,6 +412,9 @@ def create_app(
         version: Optional[str] = Query(None),
         state: Optional[str] = Query(None),
         status: Optional[str] = Query("ACTIVE"),
+        favorite_only: bool = Query(False),
+        collection_id: Optional[str] = Query(None),
+        include_archived: bool = Query(False),
     ) -> dict[str, Any]:
         _, _, _, lib, _, _ = _services()
         lc = LifecycleState(state) if state else None
@@ -367,6 +427,9 @@ def create_app(
             version=version or None,
             lifecycle_state=lc,
             status=status or None,
+            favorite_only=favorite_only,
+            collection_id=collection_id or None,
+            include_archived=include_archived,
             limit=200,
         )
         return {"count": len(rows), "assets": [r.model_dump() for r in rows]}
@@ -378,6 +441,7 @@ def create_app(
             bundle = lib.retrieve_asset(asset_id, version_tag=version, verify_checksums=True)
             versions = [v.model_dump() for v in lib.list_versions(asset_id)]
             history = lib.get_history(asset_id)
+            where_used = lib.where_used(asset_id)
         except Studio3DError as exc:
             raise HTTPException(status_code=404, detail=str(exc)) from exc
 
@@ -387,9 +451,106 @@ def create_app(
             **bundle,
             "versions": versions,
             "history": history,
+            "where_used": where_used,
             "qa_report": qa_report,
             "checksums_verified": True,
         }
+
+    @app.post("/api/assets/{asset_id}/favorite")
+    def api_asset_favorite(asset_id: str, body: FavoriteBody) -> dict[str, Any]:
+        _, _, _, lib, _, _ = _services()
+        try:
+            return lib.toggle_favorite(asset_id, favorite=body.favorite).model_dump()
+        except Studio3DError as exc:
+            raise HTTPException(status_code=404, detail=str(exc)) from exc
+
+    @app.post("/api/assets/{asset_id}/archive")
+    def api_asset_archive(asset_id: str, body: ArchiveBody) -> dict[str, Any]:
+        _, _, _, lib, _, _ = _services()
+        try:
+            return lib.archive_asset(asset_id, reason=body.reason).model_dump()
+        except Studio3DError as exc:
+            raise HTTPException(status_code=404, detail=str(exc)) from exc
+
+    @app.post("/api/assets/{asset_id}/restore")
+    def api_asset_restore(asset_id: str, body: ArchiveBody) -> dict[str, Any]:
+        _, _, _, lib, _, _ = _services()
+        try:
+            return lib.restore_asset(asset_id, reason=body.reason).model_dump()
+        except Studio3DError as exc:
+            raise HTTPException(status_code=404, detail=str(exc)) from exc
+
+    @app.get("/api/assets/{asset_id}/where-used")
+    def api_asset_where_used(asset_id: str) -> dict[str, Any]:
+        _, _, _, lib, _, _ = _services()
+        try:
+            return lib.where_used(asset_id)
+        except Studio3DError as exc:
+            raise HTTPException(status_code=404, detail=str(exc)) from exc
+
+    @app.post("/api/assets/{asset_id}/projects")
+    def api_link_asset_project(asset_id: str, body: ProjectLinkBody) -> dict[str, Any]:
+        _, _, _, lib, _, _ = _services()
+        try:
+            asset = lib.get_asset(asset_id)
+            ver_tag = body.version_tag or asset.approved_version or asset.current_version
+            if not ver_tag:
+                raise HTTPException(status_code=400, detail="Asset has no committed version yet")
+            lib.record_project_usage(asset.asset_id, ver_tag, body.project_name, notes=body.notes)
+            return lib.where_used(asset.asset_id)
+        except Studio3DError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+    @app.get("/api/projects")
+    def api_list_projects() -> dict[str, Any]:
+        _, _, _, lib, _, _ = _services()
+        lib.ensure_project("NelloreExpress")
+        return {"projects": lib.list_projects()}
+
+    @app.post("/api/projects")
+    def api_create_project(body: ProjectCreateBody) -> dict[str, Any]:
+        _, _, _, lib, _, _ = _services()
+        try:
+            return lib.ensure_project(body.name, target_engine=body.target_engine, description=body.description)
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+    @app.get("/api/collections")
+    def api_list_collections() -> dict[str, Any]:
+        _, _, _, lib, _, _ = _services()
+        return {"collections": lib.list_collections()}
+
+    @app.post("/api/collections")
+    def api_create_collection(body: CollectionCreateBody) -> dict[str, Any]:
+        _, _, _, lib, _, _ = _services()
+        try:
+            return lib.create_collection(body.name, description=body.description)
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+    @app.post("/api/collections/{collection_id}/items")
+    def api_add_collection_item(collection_id: str, body: CollectionAddBody) -> dict[str, Any]:
+        _, _, _, lib, _, _ = _services()
+        try:
+            return lib.add_to_collection(collection_id, body.asset_id)
+        except Studio3DError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+    @app.post("/api/assets/check-duplicate")
+    async def api_check_duplicate(
+        file: Optional[UploadFile] = File(default=None),
+        sha256: Optional[str] = Form(default=None),
+    ) -> dict[str, Any]:
+        _, storage, _, lib, _, _ = _services()
+        digest = (sha256 or "").strip().lower()
+        if file is not None and file.filename:
+            tmp = storage.allocate_job_staging("WEB-DEDUP-TMP") / Path(file.filename).name
+            tmp.write_bytes(await file.read())
+            digest = compute_sha256(tmp)
+        if not digest:
+            raise HTTPException(status_code=400, detail="Provide file upload or sha256 digest")
+        matches = lib.find_duplicates_by_sha256(digest)
+        return {"sha256": digest, "duplicate_found": len(matches) > 0, "matches": matches}
 
     @app.get("/api/assets/{asset_id}/versions/{version_tag}/file")
     def api_asset_file(asset_id: str, version_tag: str, rel_path: str = Query(...)) -> FileResponse:
@@ -450,7 +611,14 @@ def create_app(
                 project_name=body.project_name,
                 version_tag=ver_tag,
             )
-            return {"status": "ok", "package_dir": str(dest), "manifest": str(manifest)}
+            exp = lib.record_export_package(
+                asset_id=asset_id,
+                version_tag=ver_tag,
+                project_name=body.project_name,
+                export_target="Unity6_URP",
+                dest_path=str(dest),
+            )
+            return {"status": "ok", "export_id": exp["export_id"], "package_dir": str(dest), "manifest": str(manifest)}
         except Studio3DError as exc:
             raise HTTPException(status_code=400, detail=str(exc)) from exc
 
@@ -649,5 +817,63 @@ def create_app(
             if Path(target_cfg).is_file():
                 VaultStorage.write_json_atomic(Path(target_cfg), cfg.model_dump(mode="json"))
             return cfg.model_dump(mode="json")
+
+    # --- Engines, Subscriptions, Quotas & Reset Countdown API ---
+
+    @app.get("/api/engines/overview")
+    def api_engines_overview() -> dict[str, Any]:
+        cfg, _, db, *_ = _services()
+        return EngineRegistryService(db, cfg).list_overview()
+
+    @app.get("/api/engines/recommend")
+    def api_engines_recommend(
+        category: str = Query("PROP"),
+        subtype: str = Query(""),
+        has_images: bool = Query(False),
+        has_multiview: bool = Query(False),
+    ) -> dict[str, Any]:
+        cfg, _, db, *_ = _services()
+        return EngineRegistryService(db, cfg).recommend(
+            category=category, subtype=subtype, has_images=has_images, has_multiview=has_multiview
+        )
+
+    @app.post("/api/engines/plans")
+    def api_upsert_engine_plan(body: EnginePlanBody) -> dict[str, Any]:
+        cfg, _, db, *_ = _services()
+        return EngineRegistryService(db, cfg).upsert_plan(**body.model_dump())
+
+    # --- Project Control Center & Automated Evidence Verifier API ---
+
+    @app.get("/api/control-center/overview")
+    def api_control_center_overview() -> dict[str, Any]:
+        cfg, storage, db, *_ = _services()
+        return ControlCenterService(db, storage, cfg).get_overview()
+
+    @app.get("/api/control-center/tasks/{task_id}")
+    def api_control_center_task(task_id: str) -> dict[str, Any]:
+        cfg, storage, db, *_ = _services()
+        try:
+            return ControlCenterService(db, storage, cfg).get_task_detail(task_id)
+        except ValueError as exc:
+            raise HTTPException(status_code=404, detail=str(exc)) from exc
+
+    @app.post("/api/control-center/verify")
+    def api_control_center_verify(body: VerifyRunBody) -> dict[str, Any]:
+        cfg, storage, db, *_ = _services()
+        svc = ControlCenterService(db, storage, cfg)
+        return svc.run_verification(scope=body.scope, target_task_id=body.task_id, triggered_by="DASHBOARD")
+
+    @app.post("/api/control-center/discover")
+    def api_control_center_discover() -> dict[str, Any]:
+        cfg, storage, db, *_ = _services()
+        return ControlCenterService(db, storage, cfg).discover_tasks()
+
+    @app.post("/api/control-center/gates/{gate_id}")
+    def api_control_center_gate(gate_id: str, body: GateDecisionBody) -> dict[str, Any]:
+        cfg, storage, db, *_ = _services()
+        try:
+            return ControlCenterService(db, storage, cfg).decide_gate(gate_id, body.decision, notes=body.notes)
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
 
     return app

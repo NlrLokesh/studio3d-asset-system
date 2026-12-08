@@ -76,7 +76,10 @@ class AssetRecord(BaseModel):
     approved_version: Optional[str] = None
     derived_from_uuid: Optional[str] = None
     derived_from_ver: Optional[str] = None
+    public_ast_id: Optional[str] = None
+    is_favorite: bool = False
     status: str = "ACTIVE"
+    archived_at: Optional[str] = None
     created_at: str = Field(default_factory=utc_now_iso)
     updated_at: str = Field(default_factory=utc_now_iso)
 
@@ -92,6 +95,7 @@ class AssetVersionRecord(BaseModel):
     blender_version: Optional[str] = None
     source_reference: Optional[str] = None
     source_license: str
+    commercial_ok: bool = True
     target_platform: str = "Android"
     dimensions_json: Optional[dict[str, float]] = None
     polycount_lod0: Optional[int] = None

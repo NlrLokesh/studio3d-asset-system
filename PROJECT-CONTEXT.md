@@ -1,61 +1,51 @@
-# PROJECT CONTEXT
+# PROJECT CONTEXT — Studio3D Unified Ecosystem (`v3.0 Phase 0 Baseline`)
 
-> **Project Name:** Universal AI-Powered 3D Production & Asset Management System  
-> **First Target Integration:** `NelloreExpress` (Unity 6 Android Game at `D:\NelloreGame`)  
-> **Operating Budget:** ₹0 (Free & Open-Source First Priority)  
-> **Current Phase:** Phases 0–9 Complete & Verified — Pending Final Founder Sign-off (**G8 / G9**)
-
----
-
-## 1. Mission & Core Workflow
-
-Build a permanent, reusable, modular 3D asset production ecosystem—not a one-off Blender script or throwaway generator—supporting the full lifecycle:
-
-`REFERENCE IMAGE / TEXT REQUEST -> ASSET ANALYSIS -> GENERATION METHOD SELECTION -> 3D MODEL GENERATION -> BLENDER REFINEMENT -> MATERIALS & TEXTURES -> RIGGING / ANIMATION -> OPTIMIZATION -> QUALITY VALIDATION -> UNIQUE ASSET REGISTRATION -> PERMANENT STORAGE -> SEARCH & REUSE -> VERSION MANAGEMENT -> EXPORT -> UNITY INTEGRATION -> GAME TESTING`
-
-### Target Asset Categories (Expandable Without Rebuilds)
-1. Motorcycles and scooters *(first production target)*
-2. Cars, auto-rickshaws, buses, trucks, and other vehicles
-3. Buildings and houses
-4. Roads and infrastructure
-5. Trees, plants, and natural environments
-6. Furniture and everyday props
-7. Characters and NPCs
-8. Animals and wildlife
-9. Game environments
-10. General 3D assets
+> **Platform Name:** Studio3D Unified AI 3D Platform & Central Asset Ecosystem  
+> **Operating Modes:** **Mode A** (`Private Internal Studio` — Local & Unity `NelloreExpress`) + **Mode B** (`Public Customer SaaS & Creator Marketplace` — Target Evolution)  
+> **Current Governance Gate:** **`G0` Discovery & Architecture Audit Complete (`2026-12-08`)** — Awaiting Founder **`G1`** Approval before v3 implementation.
 
 ---
 
-## 2. Verified Hardware, OS & Storage Environment
+## 1. Mission & Connected Master Vision
 
-| Component | Verified / Stated Specification | Impact on Architecture |
+Unite our working internal 3D production studio (`D:\3DAssetVault` + Blender `5.3.0` + Unity `6000.3.29f1` + `hf_zerogpu` + Quadriflow) with a clean, scalable, security-hardened **dual-environment platform**:
+1. **Mode A — Private Internal Production Studio:** Produce game-ready 3D vehicles, animals, characters, buildings, roads, trees, and props with ₹0 free-first defaults, multi-view reconstruction, Blender QA, Unity URP integration, and clean Tripo-style viewport inspection.
+2. **Mode B — Public Customer Platform & Creator Marketplace:** Public auth/RLS multi-tenancy, Text/Image/Multi-Image-to-3D, Tripo-style mobile-friendly R3F viewer, atomic credit ledger, subscriptions, marketplace checkout, and future custom GPU AI models.
+3. **Central 3D Asset Library & Identity System:** Permanent `UUID` + readable IDs (`AST`, `PRJ`, `JOB`, `VER`, `REF`, `TEX`, `MAT`, `COL`, `EXP`), deduplicated physical storage, immutable versions, Where-Used project reuse, and commercial licensing tracking.
+4. **Live Project Control Center & Engine/Plan Intelligence Hub:** Automated evidence-backed progress tracking across Phases 1–8 (`Implemented` vs `Verified Complete` — zero fake checkmarks!) + sorted Engine Output Advisor & live Quota/Reset Countdown Timers.
+
+---
+
+## 2. Verified Workstation & Tool Environment (`2026-12-08`)
+
+| Component | Verified Value | Practical Impact |
 | :--- | :--- | :--- |
-| **OS** | Windows | PowerShell / Python subprocess automation |
-| **CPU** | Intel Core i5-1235U (12th Gen, 12 logical processors verified) | Good for Blender CPU automation, SQLite, local web server; slow for CPU neural inference |
-| **RAM** | 16 GB (user-stated; WMI blocked in sandbox) | Limits concurrent heavy Blender remeshing + Unity Editor; cap texture bakes at 1K–2K |
-| **GPU** | Intel Iris Xe integrated graphics (no NVIDIA CUDA) | **Blocks local CUDA-only AI 3D models** (TRELLIS.2, Hunyuan3D, Step1X-3D, Meshroom MVS) |
-| **C:\ Drive** | 262.03 GB total, **24.44 GB free** | Workspace is on `C:\` inside OneDrive; **cannot** hold large asset vaults |
-| **D:\ Drive** | 213.00 GB total, **189.73 GB free** | Designated home for `D:\3DAssetVault` (outside OneDrive) |
+| **CPU** | `12th Gen Intel(R) Core(TM) i5-1235U` (`10` cores / `12` logical processors) | Good for FastAPI, SQLite, Blender CPU automation (`max 1` heavy job at a time) |
+| **RAM** | `15.68 GB` | Restrict concurrent Blender bakes + Unity Editor; cap local Cycles bakes `<= 1024 px` |
+| **GPU** | `Intel(R) Iris(R) Xe Graphics` *(no NVIDIA CUDA)* | **Blocks local CUDA neural 3D inference** — AI routes via Free Cloud Spaces / APIs / Future Cloud GPUs |
+| **OS Disk (`C:\`)** | **`20.55 GB free`** / `241.49 GB` used (OneDrive synced) | Keep lightweight code/docs only on `C:\` |
+| **Vault Disk (`D:\`)** | **`189.71 GB free`** / `23.29 GB` used | Permanent home of `D:\3DAssetVault` (`13` asset versions, `244` files verified healthy) & `D:\NelloreGame` |
+| **Blender** | `5.3.0` (`C:\Program Files\Blender Foundation\Blender 5.3\blender.exe`) | Headless `--background` pipeline, Cycles bake, Quadriflow retopo, GLB/FBX export |
+| **Unity** | `6000.3.29f1` (`D:\Unity\Editors\6000.3.29f1\Editor\Unity.exe`) | Active URP target (`D:\NelloreGame`); protected by isolated staging under `Assets/_Project/Studio3D_Imported/` |
+| **Python / Node / Git** | Python `3.10.7` (`.venv`), Node `v24.19.0`, `npm 11.17.0`, Git `2.55.0.windows.5` | Supports both FastAPI backend tests and React/TypeScript SaaS builds |
 
 ---
 
-## 3. Verified Installed Software & Existing Game Context
-
-| Tool / Path | Verified Version / Details | Notes |
-| :--- | :--- | :--- |
-| **Blender** | `5.3.0` (`C:\Program Files\Blender Foundation\Blender 5.3\blender.exe`) | Bundles Python `3.13.13`; `--background` verified; Cycles, FBX, glTF export verified; not in `PATH` |
-| **Python** | `3.10.7` (`C:\Users\nello\AppData\Local\Programs\Python\Python310\python.exe`) | `pip 22.2.2`, `SQLite 3.37.2` with `FTS5` verified; system `python` in `PATH` is a broken WindowsApps stub |
-| **Unity** | `6000.3.29f1` (`D:\Unity\Editors\6000.3.29f1\Editor\Unity.exe`) | `AndroidPlayer` (SDK, NDK, OpenJDK, Gradle) and `windowsstandalonesupport` verified |
-| **Git / Node** | `Git 2.55.0.windows.5`, `Node.js v24.19.0`, `npm 11.17.0` | Available for version control and frontend/viewer tooling if needed |
-| **Existing Game** | `D:\NelloreGame` (`NelloreExpress`) | Uses URP (`URPProjectSettings.asset`); existing `Art\Vehicles\`, `Prefabs\Vehicles\`, `Scripts\Vehicles\` (`VehicleController.cs`, `TrafficVehicleAgent.cs`), `Tools\Blender\`, `Builds\NelloreExpress_Android.apk` |
+## 3. Verified Pre-Gate Baseline Summary (`2026-12-08`)
+- **Offline, Blender & Unity Integration Suites (`task-1657`):** **`44 passed in 354.11s`** (`0` failed, `0` skipped) across `test_asset_library.py`, `test_blender_engine.py`, `test_expansion_and_reliability.py`, `test_foundation.py`, `test_generation_router.py`, `test_motorcycle_e2e.py`, and `test_unity_integration.py`.
+- **Dashboard & Static Catalog Suites (`task-1571`, zero code changes since):** **`3 passed in 35.66s`** (`test_dashboard.py`, `test_static_catalog.py`).
+- **Vault Integrity Audit (`studio3d vault audit`):** `healthy: true`, `db_integrity_ok: true`, `versions_checked: 13`, `files_verified: 244`, zero corrupt/missing/unindexed files.
+- **Note on Existing Automated Chrome Inspection:** Chrome remote debugging (`DevToolsActivePort`) was unavailable for headless Chrome DevTools driving; JS syntax (`node --check`) and live HTTP route/importmap/GLB probes succeeded (`200 OK`).
 
 ---
 
-## 4. Founder Constraints & Non-Negotiables
-
-1. **Free-First Always (₹0 Budget):** Never make a paid API, credit pack, or subscription mandatory. Every core path must work with genuinely free/open-source tools.
-2. **Hardware Realism:** Never assume 24 GB VRAM models run locally on Intel Iris Xe.
-3. **Storage Safety:** Code and documentation live in `c:\Users\nello\OneDrive\Desktop\doubt anti grav`; heavy permanent asset files, `.blend` projects, SQLite database, and backups live on **`D:\3DAssetVault`** (founder-approved at **G0**).
-4. **Game Preservation:** Never overwrite or restructure `D:\NelloreGame` scenes, prefabs, or scripts without explicit Phase 7 inspection and approval.
-5. **No Fake Completeness:** Every asset must pass technical, visual, and Unity checks before approval; dashboard controls (Phase 8) must map strictly to real implemented operations.
+## 4. Phase 0 Architecture Documentation Suite
+- [MASTER-ARCHITECTURE.md](MASTER-ARCHITECTURE.md) — Dual-mode platform, Clean 4-Hub UI simplification, Replaceable Adapters
+- [DATABASE-DESIGN.md](DATABASE-DESIGN.md) — Portable SQLite/Postgres schema + RLS + Vault Identity + Control Center + Engine Quotas
+- [AI-PROVIDER-RESEARCH.md](AI-PROVIDER-RESEARCH.md) — Verified official Meshy v2, Tripo v3, HF ZeroGPU, TRELLIS & Hunyuan3D-2 licenses
+- [INFRASTRUCTURE-PLAN.md](INFRASTRUCTURE-PLAN.md) — Hardware bounds, Cloudflare R2 vs Supabase Storage, Fly/Cloud Run/Railway, Modal/RunPod GPUs
+- [SECURITY-PLAN.md](SECURITY-PLAN.md) — Threat model, Tenant isolation, Atomic Credit Ledger, Webhook HMAC, Blender `--disable-autoexec`
+- [COST-ESTIMATION.md](COST-ESTIMATION.md) — `₹0` baseline vs API/Cloud GPU/Egress scaling math
+- [TECHNICAL-DECISIONS.md](TECHNICAL-DECISIONS.md) — Architectural Decision Records (`ADR-001`..`ADR-008`)
+- [BLENDER-3D-QA-PIPELINE.md](BLENDER-3D-QA-PIPELINE.md) — Existing Blender `5.3.0` + Android budgets + Phase 2 gaps
+- [DEVELOPMENT-ROADMAP.md](DEVELOPMENT-ROADMAP.md) — Honest Phase 1–8 Audit Classification, Control Center Matrix & Approval Gates (`G0`–`G8`)

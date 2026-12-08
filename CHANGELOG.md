@@ -196,3 +196,15 @@ All notable project milestones, architectural decisions, and phase completions a
 ### Fixed
 - Added Blender 5.3 `Quadriflow` retopology (`quad_remesh_meshes` using `bpy.ops.object.quadriflow_remesh` in `src/studio3d/blender_engine/scripts/common.py`) for untextured (`0`-material) `.obj` imports in `pipeline_worker.py`, eliminating blocky silhouettes while smoothing normals.
 - Added planar dissolve (`DISSOLVE`) fallback inside `decimate_to_budget` (`src/studio3d/blender_engine/scripts/common.py`) so `LOD2` reliably meets strict triangle budgets.
+
+---
+
+## [1.0.0] - 2026-12-08 — Unified v3 Architecture Docs, Live Project Control Center, Engine Quota Timers & Clean 4-Hub Studio
+
+### Added
+- Completed comprehensive Phase 0 (`Gate G0`) Discovery & Architecture suite (`MASTER-ARCHITECTURE.md`, `DATABASE-DESIGN.md`, `AI-PROVIDER-RESEARCH.md`, `INFRASTRUCTURE-PLAN.md`, `SECURITY-PLAN.md`, `COST-ESTIMATION.md`, `TECHNICAL-DECISIONS.md`, `BLENDER-3D-QA-PIPELINE.md`, plus updated `PROJECT-CONTEXT.md` and `DEVELOPMENT-ROADMAP.md`).
+- Upgraded SQLite schema non-destructively to `SCHEMA_VERSION = 2` (`src/studio3d/registry/database.py`) adding `public_ast_id` (`AST-*`), `projects` (`PRJ-*`), `project_assets`, `collections` (`COL-*`), `collection_items`, `export_packages` (`EXP-*`), `ai_engines`, `provider_plans`, and full Project Control Center ledger tables (`roadmap_phases`, `roadmap_tasks`, `task_acceptance_criteria`, `task_dependencies`, `verification_runs`, `verification_evidence`, `task_status_history`, `founder_approvals`, `progress_snapshots`).
+- Extended `AssetLibrary` (`src/studio3d/registry/asset_library.py`) with favorite toggles, non-destructive archive/restore preserving version history, multi-project reuse & `where_used()`, collections, SHA-256 duplicate lookup (`find_duplicates_by_sha256`), and `EXP-*` tracking.
+- Implemented `EngineRegistryService` (`src/studio3d/generation/engine_advisor.py`) with best-engine category recommendations, official external ultra-output source links, and live quota/reset countdown timers + subscription plan management.
+- Implemented `ControlCenterService` (`src/studio3d/control_center/`) seeding all `105` milestones across Phases 1–8 and Gates `G0`–`G8` with real automated capability/vault/pytest verifiers, automatic regression reopening, task discovery, and Founder Gate locking.
+- Redesigned dashboard (`src/studio3d/web/app.py` + `src/studio3d/web/static/{styles.css, index.html, app.js}`) into the uncluttered **4-Hub + System Drawer UI**: `1. Studio Workspace`, `2. Asset Vault`, `3. Engines & Plans` (with live ticking countdown timers), `4. Project Control Center` (14 interactive modules + task evidence modal + Gate controls), and `System, Unity & Ops`.

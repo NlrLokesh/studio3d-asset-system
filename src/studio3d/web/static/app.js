@@ -1,4 +1,4 @@
-// Studio3D Unified Control Dashboard Frontend — wired strictly to real FastAPI endpoints.
+// Studio3D Unified Dashboard — Clean 4-Hub Workspace, Engine/Quota Timers, Vault & Project Control Center
 
 let studioAssetsCache = [];
 let jobPollTimer = null;
@@ -7,36 +7,79 @@ let lastAutoPresetName = "";
 let currentStudioPreviewId = null;
 let uploadedImagesCountOnSubmit = 0;
 let uploadedExternalOnSubmit = false;
+let controlCenterCache = null;
+let currentCCView = "roadmap";
+let countdownTimerHandle = null;
 
 async function api(url, opts = {}) {
   const res = await fetch(url, opts);
   const text = await res.text();
   let data;
   try { data = JSON.parse(text); } catch { data = { raw: text }; }
-  if (!res.ok) {
-    throw new Error(data.detail || `HTTP ${res.status}`);
-  }
+  if (!res.ok) throw new Error(data.detail || `HTTP ${res.status}`);
   return data;
 }
 
 function esc(s) {
-  return String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+  return String(s ?? "").replace(/[&<>"']/g, (c) => (
+    { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]
+  ));
 }
+
+function fmtSecondsLeft(isoTarget) {
+  if (!isoTarget) return "No reset scheduled";
+  const ms = Date.parse(isoTarget) - Date.now();
+  if (Number.isNaN(ms)) return isoTarget;
+  if (ms <= 0) return "Resetting now (00:00:00)";
+  const totalSec = Math.floor(ms / 1000);
+  const d = Math.floor(totalSec / 86400);
+  const h = Math.floor((totalSec % 86400) / 3600);
+  const m = Math.floor((totalSec % 3600) / 60);
+  const s = totalSec % 60;
+  const hms = [h, m, s].map((v) => String(v).padStart(2, "0")).join(":");
+  return d > 0 ? `${d}d ${hms}` : hms;
+}
+
+function startCountdownLoop() {
+  if (countdownTimerHandle) clearInterval(countdownTimerHandle);
+  const tick = () => {
+    document.querySelectorAll("[data-countdown-target]").forEach((el) => {
+      const target = el.getAttribute("data-countdown-target");
+      const prefix = el.getAttribute("data-countdown-prefix") || "";
+      el.textContent = `${prefix}${fmtSecondsLeft(target)}`;
+    });
+  };
+  tick();
+  countdownTimerHandle = setInterval(tick, 1000);
+}
+
+// --- NAVIGATION ---
 
 window.switchTab = function (tabName) {
   document.querySelectorAll(".nav-btn").forEach((b) => b.classList.toggle("active", b.dataset.tab === tabName));
   document.querySelectorAll(".tab").forEach((t) => t.classList.toggle("active", t.id === `tab-${tabName}`));
-  if (tabName === "studio") loadStudioData();
-  if (tabName === "library") searchAssets();
-  if (tabName === "unity") loadUnityStatus();
-  if (tabName === "jobs") loadOpsTabs();
-  if (tabName === "storage") loadStorageAndBackups();
-  if (tabName === "config") { loadConfigAndAI(); loadHealthAndHome(); }
+  if (tabName === "studio") { loadStudioData(); updateStudioEngineAdvice(); }
+  if (tabName === "library") { loadCollectionsDropdown(); searchAssets(); }
+  if (tabName === "engines") loadEnginesOverview();
+  if (tabName === "control") loadControlCenter();
+  if (tabName === "ops") { loadUnityStatus(); loadConfigAndAI(); loadHealthAndHome(); }
+};
+
+window.switchOpsView = function (viewName, btn) {
+  document.querySelectorAll("#tab-ops .pill-btn").forEach((b) => b.classList.remove("active"));
+  if (btn) btn.classList.add("active");
+  document.querySelectorAll("#tab-ops .sub-panel").forEach((p) => p.classList.toggle("active", p.id === `ops-${viewName}`));
+  if (viewName === "unity") loadUnityStatus();
+  if (viewName === "jobs") loadOpsTabs();
+  if (viewName === "storage") loadStorageAndBackups();
+  if (viewName === "config") { loadConfigAndAI(); loadHealthAndHome(); }
 };
 
 document.querySelectorAll(".nav-btn").forEach((btn) => {
   btn.addEventListener("click", () => switchTab(btn.dataset.tab));
 });
+
+// --- HUB 1: STUDIO WORKSPACE & ENGINE ADVICE ---
 
 window.applyPreset = function (val) {
   if (!val) return;
@@ -45,27 +88,46 @@ window.applyPreset = function (val) {
   document.getElementById("f-subtype").value = sub;
   document.getElementById("f-length").value = len;
   const nameInput = document.getElementById("f-name");
-  const currentName = nameInput.value.trim();
-  if (!currentName || currentName === lastAutoPresetName) {
+  const cur = nameInput.value.trim();
+  if (!cur || cur === lastAutoPresetName) {
     nameInput.value = defaultName;
     lastAutoPresetName = defaultName;
   }
   document.getElementById("f-tags").value = `${sub.toLowerCase()},${cat.toLowerCase()},nellore`;
+  updateStudioEngineAdvice();
+};
+
+window.updateStudioEngineAdvice = async function () {
+  const pill = document.getElementById("studio-engine-advice");
+  if (!pill) return;
+  const cat = document.getElementById("f-category")?.value || "PROP";
+  const sub = document.getElementById("f-subtype")?.value || "";
+  const imgCount = document.getElementById("f-images")?.files?.length || 0;
+  try {
+    const rec = await api(`/api/engines/recommend?category=${encodeURIComponent(cat)}&subtype=${encodeURIComponent(sub)}&has_images=${imgCount > 0}&has_multiview=${imgCount >= 2}`);
+    pill.innerHTML = `<strong>Engine Advice (${esc(rec.recommended_engine_id)}):</strong> ${esc(rec.reason)} <a href="#" onclick="switchTab('engines');return false;" style="color:#93c5fd">Compare Engines &amp; Links</a>`;
+  } catch {
+    // Non-fatal UI hint
+  }
 };
 
 async function loadHealthAndHome() {
-  const h = await api("/api/health");
+  const [h, eng] = await Promise.all([api("/api/health"), api("/api/engines/overview")]);
+  const hfPlan = (eng.plans || []).find((p) => p.provider_key === "hf_zerogpu");
+  const remStr = hfPlan ? `${hfPlan.quota_remaining}s / ${hfPlan.quota_limit}s` : "--";
+
   document.getElementById("sidebar-health").innerHTML = `
     <div>DB: <span class="badge ${h.db_integrity_ok ? "ok" : "err"}">${h.db_integrity_ok ? "OK" : "ERR"}</span></div>
     <div style="margin-top:4px">Vault Free: <strong>${h.vault_free_gb ?? "?"} GB</strong></div>
-    <div style="margin-top:4px">Paid APIs: <span class="badge ok">${h.allow_paid_apis ? "ON" : "OFF (₹0)"}</span></div>
+    <div style="margin-top:4px">Paid Lock: <span class="badge ok">${h.allow_paid_apis ? "ON" : "OFF (₹0)"}</span></div>
   `;
   document.getElementById("home-kpis").innerHTML = `
-    <div class="kpi"><div class="label">Total Assets</div><div class="val">${h.counts.total_assets}</div></div>
-    <div class="kpi"><div class="label">Approved Assets</div><div class="val">${h.counts.approved_assets}</div></div>
+    <div class="kpi"><div class="label">Vault Assets</div><div class="val">${h.counts.total_assets} <span class="muted" style="font-size:12px">(${h.counts.approved_assets} approved)</span></div></div>
     <div class="kpi"><div class="label">Running / Failed Jobs</div><div class="val">${h.counts.running_jobs} / ${h.counts.failed_jobs}</div></div>
+    <div class="kpi"><div class="label">HF Free Quota Left</div><div class="val" style="font-size:16px">${esc(remStr)}</div>${hfPlan?.quota_resets_at ? `<div class="muted" style="font-size:11px" data-countdown-target="${esc(hfPlan.quota_resets_at)}" data-countdown-prefix="Resets in "></div>` : ""}</div>
     <div class="kpi"><div class="label">Vault Free Space</div><div class="val">${h.vault_free_gb ?? "?"} GB</div></div>
   `;
+
   const hd = document.getElementById("health-details");
   if (hd) {
     hd.innerHTML = [
@@ -77,6 +139,7 @@ async function loadHealthAndHome() {
       ["Budget Guard (allow_paid_apis)", String(h.allow_paid_apis)],
     ].map(([k, v]) => `<div class="kv-row"><span class="kv-k">${esc(k)}</span><span>${esc(v)}</span></div>`).join("");
   }
+  startCountdownLoop();
 }
 
 async function loadStudioData() {
@@ -99,10 +162,7 @@ async function loadStudioData() {
   if (tracked.status === "RUNNING" || tracked.status === "QUEUED") {
     scheduleJobPoll();
   } else {
-    if (jobPollTimer) {
-      clearTimeout(jobPollTimer);
-      jobPollTimer = null;
-    }
+    if (jobPollTimer) { clearTimeout(jobPollTimer); jobPollTimer = null; }
     if (watchedJobId && tracked.job_id === watchedJobId) {
       const doneId = watchedJobId;
       watchedJobId = null;
@@ -112,10 +172,9 @@ async function loadStudioData() {
         const res = tracked.result_json;
         let note = "";
         if (res.backend_used === "blender_parametric" && uploadedImagesCountOnSubmit > 0 && !uploadedExternalOnSubmit) {
-          const reason = res.fallback_reason ? `\nReason: ${res.fallback_reason}` : "";
-          note = `\n\nWARNING: Uploaded photo was saved, but offline 'blender_parametric' template ran instead of AI Photo-to-3D.${reason}\nSelect 'HF ZeroGPU Photo-to-3D' directly or check Tab 7 (AI Backends).`;
+          note = `\n\nNOTE: Uploaded photo saved, offline template ran (${res.fallback_reason || "fallback"}). Check Engines & Plans or select HF ZeroGPU directly.`;
         } else if (res.backend_used === "hf_zerogpu") {
-          note = `\n\nFree Photo-to-3D AI succeeded via Hugging Face (${res.ai_model_name || "ZeroGPU"}) and was textured, LOD-baked, and QA-checked in Blender 5.3!`;
+          note = `\n\nFree Photo-to-3D AI succeeded via Hugging Face (${res.ai_model_name || "ZeroGPU"}) + Blender 5.3 QA!`;
         }
         box.textContent = JSON.stringify(res, null, 2) + note;
         await previewInStudio(res.asset_id);
@@ -135,7 +194,7 @@ window.renderStudioResults = function () {
   const q = (document.getElementById("studio-search")?.value || "").trim().toLowerCase();
   const filtered = studioAssetsCache.filter((a) => {
     if (!q) return true;
-    return [a.asset_id, a.name, a.category, a.subtype, a.description].join(" ").toLowerCase().includes(q);
+    return [a.asset_id, a.public_ast_id, a.name, a.category, a.subtype, a.description].join(" ").toLowerCase().includes(q);
   });
   const grid = document.getElementById("studio-results-grid");
   grid.innerHTML = filtered.map((a) => `
@@ -144,21 +203,17 @@ window.renderStudioResults = function () {
         <strong style="font-size:12px">${esc(a.asset_id)}</strong>
         <span class="badge ${a.approved_version ? "ok" : "warn"}">${esc(a.approved_version || a.current_version || "DRAFT")}</span>
       </div>
-      <div style="margin-top:4px;font-weight:600;font-size:13px">${esc(a.name)}</div>
-      <div class="muted" style="font-size:11px;margin-top:2px">${esc(a.category)} / ${esc(a.subtype)}</div>
+      <div style="margin-top:4px;font-weight:600;font-size:13px">${a.is_favorite ? "★ " : ""}${esc(a.name)}</div>
+      <div class="muted" style="font-size:11px;margin-top:2px">${esc(a.public_ast_id || "")} • ${esc(a.category)}/${esc(a.subtype)}</div>
     </div>
   `).join("") || `<div class="muted">No assets match filter.</div>`;
 
-  if (filtered.length > 0 && !currentStudioPreviewId) {
-    previewInStudio(filtered[0].asset_id);
-  }
+  if (filtered.length > 0 && !currentStudioPreviewId) previewInStudio(filtered[0].asset_id);
 };
 
 window.previewInStudio = async function (assetId) {
   currentStudioPreviewId = assetId;
-  document.querySelectorAll(".studio-card").forEach((el) => {
-    el.classList.toggle("active", el.textContent.includes(assetId));
-  });
+  document.querySelectorAll(".studio-card").forEach((el) => el.classList.toggle("active", el.textContent.includes(assetId)));
   const box = document.getElementById("studio-quick-preview");
   try {
     const d = await api(`/api/assets/${encodeURIComponent(assetId)}`);
@@ -175,10 +230,10 @@ window.previewInStudio = async function (assetId) {
       <div>
         <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:8px;flex-wrap:wrap;gap:6px">
           <div>
-            <strong>${esc(a.asset_id)}</strong> — ${esc(a.name)}
+            <strong>${esc(a.asset_id)}</strong> <span class="badge">${esc(a.public_ast_id || "")}</span> — ${esc(a.name)}
             <span class="badge ${v.lifecycle_state === "APPROVED" ? "ok" : "warn"}">${esc(v.version_tag)} • ${esc(v.lifecycle_state)}</span>
           </div>
-          <button class="btn" onclick="openInInspector('${esc(a.asset_id)}')">Full Inspector &amp; Export</button>
+          <button class="btn" onclick="openInInspector('${esc(a.asset_id)}')">Vault Inspector &amp; Export</button>
         </div>
         <div class="stage-toolbar" id="studio-stage-toolbar">
           <button type="button" class="btn active-mode" data-mode="textured">Textured</button>
@@ -187,11 +242,10 @@ window.previewInStudio = async function (assetId) {
           <button type="button" class="btn" data-toggle="spin">Auto-Spin: Off</button>
           <button type="button" class="btn active-mode" data-toggle="grid">Grid: On</button>
           <button type="button" class="btn" data-toggle="reset">Reset View</button>
-          <span class="muted" style="font-size:11px;margin-left:auto">${v.polycount_lod0 ?? "?"} tris • ${esc(dimStr)} • ${esc(v.ai_model_name || v.generation_method)}</span>
+          <span class="muted" style="font-size:11px;margin-left:auto">${v.polycount_lod0 ?? "?"} tris • ${esc(dimStr)} • ${esc(v.source_license || "MIT")}</span>
         </div>
         <div class="studio-stage-viewport" id="studio-3d-stage"><div class="viewer-3d-status">Loading interactive 3D stage...</div></div>
-        ${refs.length && v.generation_method === "blender_parametric" ? `<div style="padding:6px 8px;margin-bottom:6px;border-radius:6px;background:rgba(245,158,11,0.14);border:1px solid #d97706;color:#fbbf24;font-size:12px">Warning: Generic offline template (<code>blender_parametric</code>), NOT built from your uploaded photo. Use <strong>HF ZeroGPU Photo-to-3D</strong> for custom photo shapes.</div>` : ""}
-        ${refs.length ? `<div class="muted" style="font-size:11px;margin-bottom:6px">Reference: ${refs.map((r) => esc(r.rel_path)).join(", ")} | AI: ${esc(v.ai_model_name || v.generation_method)}</div>` : ""}
+        ${refs.length && v.generation_method === "blender_parametric" ? `<div style="padding:6px 8px;margin-bottom:6px;border-radius:6px;background:rgba(245,158,11,0.14);border:1px solid #d97706;color:#fbbf24;font-size:12px">Warning: Generic offline template (<code>blender_parametric</code>), NOT built from uploaded photo.</div>` : ""}
         <div class="preview-grid">
           ${previews.map((p) => `<img src="/api/assets/${encodeURIComponent(a.asset_id)}/versions/${encodeURIComponent(v.version_tag)}/file?rel_path=${encodeURIComponent(p.rel_path)}" alt="preview" />`).join("")}
         </div>
@@ -211,24 +265,28 @@ window.copyIdealImagePrompt = async function () {
   const name = (document.getElementById("f-name")?.value || "").trim() || "object";
   const desc = (document.getElementById("f-desc")?.value || "").trim();
   const cat = document.getElementById("f-category")?.value || "PROP";
-  const angleHint =
-    cat === "VEH" || cat === "BLD"
-      ? "centered full vehicle/structure in clean front three-quarter view (35-degree angle showing front face and full side depth clearly)"
-      : "centered full subject in clean front three-quarter view (35-degree angle showing face/front and full body profile clearly)";
+  const angleHint = cat === "VEH" || cat === "BLD"
+    ? "centered full vehicle/structure in clean front three-quarter view (35-degree angle showing front face and full side depth clearly)"
+    : "centered full subject in clean front three-quarter view (35-degree angle showing face/front and full body profile clearly)";
   const detail = desc ? `${name}, ${desc}` : name;
-  const promptText =
-    `3D modeling studio reference photograph of ${detail}, ${angleHint}, standing completely isolated on a solid uniform neutral medium-gray (#808080) seamless backdrop, even shadowless 360-degree soft studio lighting, crisp edges, realistic opaque PBR surface textures and clean painted trim, NO cast floor shadows, NO ground lines, NO text labels, NO watermarks, NO dimension arrows, single standalone subject only.`;
+  const promptText = `3D modeling studio reference photograph of ${detail}, ${angleHint}, standing completely isolated on a solid uniform neutral medium-gray (#808080) seamless backdrop, even shadowless 360-degree soft studio lighting, crisp edges, realistic opaque PBR surface textures and clean painted trim, NO cast floor shadows, NO ground lines, NO text labels, NO watermarks, NO dimension arrows, single standalone subject only.`;
   const box = document.getElementById("analyze-output");
-  if (box) {
-    box.textContent = `IDEAL IMAGE-AI PROMPT (paste into Gemini / Imagen / ChatGPT Image, download PNG, upload above):\n\n${promptText}`;
-  }
-  try {
-    if (navigator.clipboard && navigator.clipboard.writeText) {
-      await navigator.clipboard.writeText(promptText);
-    }
-  } catch (_) {
-    // clipboard optional if not HTTPS/focused
-  }
+  if (box) box.textContent = `IDEAL IMAGE-AI PROMPT:\n\n${promptText}`;
+  try { if (navigator.clipboard?.writeText) await navigator.clipboard.writeText(promptText); } catch (_) {}
+};
+
+window.checkDuplicateUpload = async function () {
+  const imgFile = document.getElementById("f-images")?.files?.[0];
+  const extFile = document.getElementById("f-ext-model")?.files?.[0];
+  const file = extFile || imgFile;
+  const box = document.getElementById("analyze-output");
+  if (!file) { box.textContent = "Attach an image or 3D model first to check SHA-256 duplicates."; return; }
+  const fd = new FormData();
+  fd.append("file", file);
+  const res = await api("/api/assets/check-duplicate", { method: "POST", body: fd });
+  box.textContent = res.duplicate_found
+    ? `DUPLICATE DETECTED (SHA-256: ${res.sha256}):\n` + JSON.stringify(res.matches, null, 2)
+    : `No duplicate found in Vault (SHA-256: ${res.sha256}).`;
 };
 
 window.runAnalyze = async function () {
@@ -237,7 +295,7 @@ window.runAnalyze = async function () {
   if (!form.querySelector('input[name="allow_cloud"]').checked) fd.set("allow_cloud", "false");
   const box = document.getElementById("analyze-output");
   const rwBox = document.getElementById("real-world-matches");
-  box.textContent = "Analyzing request & comparing free real-world CC0 / Wikipedia references...";
+  box.textContent = "Analyzing request & comparing free real-world CC0 references...";
   if (rwBox) rwBox.innerHTML = "";
   try {
     const res = await api("/api/generate/analyze", { method: "POST", body: fd });
@@ -247,16 +305,14 @@ window.runAnalyze = async function () {
     box.textContent = JSON.stringify(summaryPayload, null, 2);
     if (rwBox) {
       const ph = (rw.polyhaven_cc0_models || []).slice(0, 3);
-      const sf = (rw.sketchfab_free_references || []).slice(0, 3);
       const wiki = rw.wikipedia_reference;
       const mats = (rw.ambientcg_cc0_materials || []).slice(0, 3);
       rwBox.innerHTML = `
-        <div class="card" style="padding:10px;background:#0d1320;border:1px solid var(--border)">
-          <div style="font-size:12px;font-weight:600;margin-bottom:6px">Real-World Reference &amp; Free CC0 Comparison</div>
-          ${wiki ? `<div style="font-size:11px;margin-bottom:6px"><strong>Wikipedia (${esc(wiki.title)}):</strong> ${esc((wiki.summary || "").slice(0, 220))}... ${wiki.detected_dimensions && wiki.detected_dimensions.length ? `<span class="badge ok">Specs: ${esc(wiki.detected_dimensions.join(", "))}</span>` : ""}</div>` : ""}
-          ${ph.length ? `<div style="font-size:11px;margin-bottom:6px"><strong>Poly Haven CC0 3D Models:</strong> ${ph.map((m) => `<button type="button" class="btn" style="padding:2px 6px;font-size:11px;margin:2px" onclick="importPolyHavenModel('${esc(m.id)}','${esc(m.name)}')">Import ${esc(m.name)} (CC0)</button>`).join("")}</div>` : `<div class="muted" style="font-size:11px;margin-bottom:4px">No exact Poly Haven CC0 model match; use AI Photo-to-3D or classic Blender builder.</div>`}
-          ${mats.length ? `<div class="muted" style="font-size:11px;margin-bottom:4px"><strong>ambientCG CC0 Materials:</strong> ${mats.map((m) => esc(m.id)).join(", ")}</div>` : ""}
-          ${sf.length ? `<div class="muted" style="font-size:11px"><strong>Sketchfab Free Refs:</strong> ${sf.map((s) => `${esc(s.name)} (${s.face_count || "?"} faces)`).join(" • ")}</div>` : ""}
+        <div class="card" style="padding:10px;background:#0d1320">
+          <div style="font-size:12px;font-weight:600;margin-bottom:6px">Real-World CC0 &amp; Engineering Comparison</div>
+          ${wiki ? `<div style="font-size:11px;margin-bottom:6px"><strong>Wikipedia (${esc(wiki.title)}):</strong> ${esc((wiki.summary || "").slice(0, 200))}...</div>` : ""}
+          ${ph.length ? `<div style="font-size:11px;margin-bottom:6px"><strong>Poly Haven CC0:</strong> ${ph.map((m) => `<button type="button" class="btn" style="padding:2px 6px;font-size:11px;margin:2px" onclick="importPolyHavenModel('${esc(m.id)}','${esc(m.name)}')">Import ${esc(m.name)} (CC0)</button>`).join("")}</div>` : ""}
+          ${mats.length ? `<div class="muted" style="font-size:11px"><strong>ambientCG Materials:</strong> ${mats.map((m) => esc(m.id)).join(", ")}</div>` : ""}
         </div>`;
     }
   } catch (err) {
@@ -264,30 +320,23 @@ window.runAnalyze = async function () {
   }
 };
 
-window.importPolyHavenModel = async function (polyhavenId, displayName) {
+window.importPolyHavenModel = async function (polyId, polyName) {
+  const box = document.getElementById("analyze-output");
   const cat = document.getElementById("f-category")?.value || "PROP";
   const sub = document.getElementById("f-subtype")?.value || "CC0";
   const lenVal = document.getElementById("f-length")?.value;
-  const box = document.getElementById("analyze-output");
-  box.textContent = `Downloading real-world CC0 model '${displayName}' (${polyhavenId}) from Poly Haven and refining in Blender 5.3...`;
+  box.textContent = `Downloading & baking Poly Haven CC0 model '${polyId}'...`;
   try {
     const res = await api("/api/ai/import-polyhaven", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        polyhaven_id: polyhavenId,
-        category: cat,
-        subtype: sub,
-        name: displayName,
-        target_length_m: lenVal ? Number(lenVal) : null,
-      }),
+      body: JSON.stringify({ polyhaven_id: polyId, category: cat, subtype: sub, name: polyName || polyId, target_length_m: lenVal ? Number(lenVal) : null }),
     });
-    box.textContent = JSON.stringify(res, null, 2);
-    await loadHealthAndHome();
+    box.textContent = `Imported CC0 model as ${res.asset_id}!\n` + JSON.stringify(res, null, 2);
     await loadStudioData();
-    if (res.asset_id) await previewInStudio(res.asset_id);
+    await previewInStudio(res.asset_id);
   } catch (err) {
-    box.textContent = `Poly Haven import error: ${err.message}`;
+    box.textContent = `Poly Haven import failed: ${err.message}`;
   }
 };
 
@@ -297,64 +346,85 @@ document.getElementById("create-form").addEventListener("submit", async (e) => {
   const fd = new FormData(form);
   if (!form.querySelector('input[name="allow_cloud"]').checked) fd.set("allow_cloud", "false");
   fd.set("background", "true");
-  uploadedImagesCountOnSubmit = (document.getElementById("f-images")?.files || []).length;
-  uploadedExternalOnSubmit = (document.getElementById("f-ext-model")?.files || []).length > 0;
+  uploadedImagesCountOnSubmit = form.querySelector('#f-images')?.files?.length || 0;
+  uploadedExternalOnSubmit = Boolean(form.querySelector('#f-ext-model')?.files?.length);
   const box = document.getElementById("analyze-output");
-  box.textContent = "Submitting production job to Blender 5.3...";
+  box.textContent = "Queueing production job...";
   try {
     const res = await api("/api/generate/produce", { method: "POST", body: fd });
-    watchedJobId = res.job_id || null;
-    currentStudioPreviewId = res.asset_id || null;
     box.textContent = JSON.stringify(res, null, 2);
-    await loadHealthAndHome();
-    await loadStudioData();
+    watchedJobId = res.job_id;
     scheduleJobPoll();
+    loadStudioData();
   } catch (err) {
     box.textContent = `Error: ${err.message}`;
   }
 });
 
+// --- HUB 2: PERMANENT ASSET VAULT ---
+
+async function loadCollectionsDropdown() {
+  const res = await api("/api/collections");
+  const sel = document.getElementById("s-collection");
+  if (!sel) return;
+  const prev = sel.value;
+  sel.innerHTML = `<option value="">All Collections</option>` + (res.collections || []).map((c) =>
+    `<option value="${esc(c.collection_id)}">${esc(c.collection_id)} — ${esc(c.name)} (${c.item_count})</option>`
+  ).join("");
+  if (prev) sel.value = prev;
+}
+
+window.createProjectUI = async function () {
+  const name = document.getElementById("new-proj-name")?.value.trim();
+  if (!name) return;
+  await api("/api/projects", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ name }) });
+  document.getElementById("new-proj-name").value = "";
+  alert(`Project '${name}' ready!`);
+};
+
+window.createCollectionUI = async function () {
+  const name = document.getElementById("new-col-name")?.value.trim();
+  if (!name) return;
+  await api("/api/collections", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ name }) });
+  document.getElementById("new-col-name").value = "";
+  await loadCollectionsDropdown();
+};
+
 window.searchAssets = async function () {
   const params = new URLSearchParams();
-  const q = document.getElementById("s-query").value.trim();
-  const id = document.getElementById("s-id").value.trim();
-  const cat = document.getElementById("s-cat").value;
-  const proj = document.getElementById("s-proj").value.trim();
-  const st = document.getElementById("s-state").value;
-  if (q) params.set("query", q);
-  if (id) params.set("asset_id", id);
-  if (cat) params.set("category", cat);
-  if (proj) params.set("project", proj);
-  if (st) params.set("state", st);
+  const val = (id) => document.getElementById(id)?.value.trim() || "";
+  if (val("s-query")) params.set("query", val("s-query"));
+  if (val("s-id")) params.set("asset_id", val("s-id"));
+  if (val("s-cat")) params.set("category", val("s-cat"));
+  if (val("s-proj")) params.set("project", val("s-proj"));
+  if (val("s-collection")) params.set("collection_id", val("s-collection"));
+  if (val("s-state")) params.set("state", val("s-state"));
+  if (document.getElementById("s-fav")?.checked) params.set("favorite_only", "true");
+  if (document.getElementById("s-archived")?.checked) { params.set("include_archived", "true"); params.set("status", ""); }
 
   const data = await api(`/api/assets?${params.toString()}`);
   document.getElementById("asset-count").textContent = data.count;
-  const listEl = document.getElementById("asset-list");
-  listEl.innerHTML = data.assets.map((a) => `
+  document.getElementById("asset-list").innerHTML = data.assets.map((a) => `
     <div class="asset-item" onclick="loadAssetDetail('${esc(a.asset_id)}')">
-      <div style="display:flex;justify-content:space-between">
-        <strong>${esc(a.asset_id)}</strong>
-        <span class="badge ${a.approved_version ? "ok" : "warn"}">${esc(a.approved_version || a.current_version || "DRAFT")}</span>
+      <div style="display:flex;justify-content:space-between;align-items:center">
+        <strong>${a.is_favorite ? "★ " : ""}${esc(a.asset_id)}</strong>
+        <span class="badge ${a.status === "ARCHIVED" ? "err" : a.approved_version ? "ok" : "warn"}">${a.status === "ARCHIVED" ? "ARCHIVED" : esc(a.approved_version || a.current_version || "DRAFT")}</span>
       </div>
       <div style="margin-top:3px">${esc(a.name)}</div>
-      <div class="muted" style="font-size:11px;margin-top:3px">${esc(a.category)}/${esc(a.subtype)}</div>
+      <div class="muted" style="font-size:11px;margin-top:2px">${esc(a.public_ast_id || "")} • ${esc(a.category)}/${esc(a.subtype)}</div>
     </div>
   `).join("") || `<div class="muted">No matching assets found.</div>`;
 };
 
 async function init3DViewer(container, glbUrl, toolbarEl = null) {
   const statusEl = container.querySelector(".viewer-3d-status");
-  if (!glbUrl) {
-    statusEl.textContent = "No GLB mesh in this version — showing Blender turnaround renders below.";
-    return;
-  }
+  if (!glbUrl) { statusEl.textContent = "No GLB mesh in this version — showing Blender turnaround renders below."; return; }
   try {
     const THREE = await import("three");
     const { OrbitControls } = await import("three/addons/controls/OrbitControls.js");
     const { GLTFLoader } = await import("three/addons/loaders/GLTFLoader.js");
 
-    const w = container.clientWidth || 560;
-    const h = container.clientHeight || 350;
+    const w = container.clientWidth || 540, h = container.clientHeight || 340;
     const scene = new THREE.Scene();
     scene.background = new THREE.Color(0x0b0f17);
     const camera = new THREE.PerspectiveCamera(42, w / h, 0.05, 100);
@@ -393,11 +463,7 @@ async function init3DViewer(container, glbUrl, toolbarEl = null) {
       gltf.scene.position.x -= center.x;
       gltf.scene.position.z -= center.z;
       gltf.scene.position.y -= box.min.y;
-      gltf.scene.traverse((child) => {
-        if (child.isMesh) {
-          meshOriginals.push({ mesh: child, mat: child.material });
-        }
-      });
+      gltf.scene.traverse((child) => { if (child.isMesh) meshOriginals.push({ mesh: child, mat: child.material }); });
       scene.add(gltf.scene);
       fitDist = Math.max(size.length() * 1.15, 1.2);
       camera.position.set(fitDist * 0.72, Math.max(size.y * 0.75, fitDist * 0.45), fitDist * 0.72);
@@ -405,7 +471,7 @@ async function init3DViewer(container, glbUrl, toolbarEl = null) {
       controls.update();
       statusEl.textContent = "Interactive 3D Stage (drag to orbit, scroll to zoom)";
     }, undefined, (err) => {
-      statusEl.textContent = `3D mesh load error (${err?.message || "check GLB URL"}) — turnaround previews shown below.`;
+      statusEl.textContent = `3D mesh load error (${err?.message || "check GLB URL"}) — previews shown below.`;
     });
 
     if (toolbarEl) {
@@ -415,53 +481,39 @@ async function init3DViewer(container, glbUrl, toolbarEl = null) {
           toolbarEl.querySelectorAll("[data-mode]").forEach((b) => b.classList.remove("active-mode"));
           btn.classList.add("active-mode");
           meshOriginals.forEach(({ mesh, mat }) => {
-            if (mode === "clay") {
-              clayMat.wireframe = false;
-              mesh.material = clayMat;
-            } else if (mode === "wireframe") {
-              clayMat.wireframe = true;
-              mesh.material = clayMat;
-            } else {
-              mesh.material = mat;
-              if (mat && "wireframe" in mat) mat.wireframe = false;
-            }
+            if (mode === "clay") { clayMat.wireframe = false; mesh.material = clayMat; }
+            else if (mode === "wireframe") { clayMat.wireframe = true; mesh.material = clayMat; }
+            else { mesh.material = mat; if (mat && "wireframe" in mat) mat.wireframe = false; }
           });
         };
       });
       const spinBtn = toolbarEl.querySelector('[data-toggle="spin"]');
-      if (spinBtn) {
-        spinBtn.onclick = () => {
-          controls.autoRotate = !controls.autoRotate;
-          spinBtn.textContent = `Auto-Spin: ${controls.autoRotate ? "On" : "Off"}`;
-          spinBtn.classList.toggle("active-mode", controls.autoRotate);
-        };
-      }
+      if (spinBtn) spinBtn.onclick = () => {
+        controls.autoRotate = !controls.autoRotate;
+        spinBtn.textContent = `Auto-Spin: ${controls.autoRotate ? "On" : "Off"}`;
+        spinBtn.classList.toggle("active-mode", controls.autoRotate);
+      };
       const gridBtn = toolbarEl.querySelector('[data-toggle="grid"]');
-      if (gridBtn) {
-        gridBtn.onclick = () => {
-          gridHelper.visible = !gridHelper.visible;
-          gridBtn.textContent = `Grid: ${gridHelper.visible ? "On" : "Off"}`;
-          gridBtn.classList.toggle("active-mode", gridHelper.visible);
-        };
-      }
+      if (gridBtn) gridBtn.onclick = () => {
+        gridHelper.visible = !gridHelper.visible;
+        gridBtn.textContent = `Grid: ${gridHelper.visible ? "On" : "Off"}`;
+        gridBtn.classList.toggle("active-mode", gridHelper.visible);
+      };
       const resetBtn = toolbarEl.querySelector('[data-toggle="reset"]');
-      if (resetBtn) {
-        resetBtn.onclick = () => {
-          camera.position.set(fitDist * 0.72, fitDist * 0.45, fitDist * 0.72);
-          controls.update();
-        };
-      }
+      if (resetBtn) resetBtn.onclick = () => {
+        camera.position.set(fitDist * 0.72, fitDist * 0.45, fitDist * 0.72);
+        controls.update();
+      };
     }
 
-    function animate() {
+    (function animate() {
       if (!document.body.contains(renderer.domElement)) { renderer.dispose(); return; }
       requestAnimationFrame(animate);
       controls.update();
       renderer.render(scene, camera);
-    }
-    animate();
+    })();
   } catch (err) {
-    statusEl.textContent = `3D viewer fallback (${err?.message || "Three.js CDN unreachable"}) — Blender turnaround previews shown below.`;
+    statusEl.textContent = `3D viewer fallback (${err?.message || "Three.js CDN unreachable"}) — turnaround previews shown below.`;
   }
 }
 
@@ -472,240 +524,477 @@ window.loadAssetDetail = async function (assetId, version = null) {
   const body = document.getElementById("asset-detail-body");
   body.style.display = "block";
 
-  const a = d.asset, v = d.version;
+  const a = d.asset, v = d.version, wu = d.where_used || {};
   const glbFile = d.files.find((f) => f.role === "glb");
   const glbUrl = glbFile ? `/api/assets/${encodeURIComponent(a.asset_id)}/versions/${encodeURIComponent(v.version_tag)}/file?rel_path=${encodeURIComponent(glbFile.rel_path)}` : null;
   const previews = d.files.filter((f) => f.role === "preview");
 
   body.innerHTML = `
-    <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:8px">
-      <div><strong>${esc(a.asset_id)}</strong> — ${esc(a.name)} <span class="badge ok">${esc(v.version_tag)} (${esc(v.lifecycle_state)})</span></div>
-      <span class="badge ok">SHA-256 Verified</span>
+    <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:8px;flex-wrap:wrap;gap:6px">
+      <div><strong>${esc(a.asset_id)}</strong> <span class="badge">${esc(a.public_ast_id || "")}</span> — ${esc(a.name)} <span class="badge ok">${esc(v.version_tag)} (${esc(v.lifecycle_state)})</span></div>
+      <div class="btn-row" style="margin:0">
+        <button class="btn" onclick="toggleAssetFavorite('${esc(a.asset_id)}', ${!a.is_favorite})">${a.is_favorite ? "★ Unfavorite" : "☆ Favorite"}</button>
+        ${a.status === "ARCHIVED"
+          ? `<button class="btn secondary" onclick="restoreAssetUI('${esc(a.asset_id)}')">Restore</button>`
+          : `<button class="btn danger" onclick="archiveAssetUI('${esc(a.asset_id)}')">Archive</button>`}
+      </div>
     </div>
-    <div class="viewer-3d" id="viewer-box"><div class="viewer-3d-status">Loading 3D GLB viewer...</div></div>
+    <div class="viewer-3d" id="viewer-3d-box"><div class="viewer-3d-status">Loading 3D viewer...</div></div>
     <div class="preview-grid">
-      ${previews.map((p) => `<img src="/api/assets/${encodeURIComponent(a.asset_id)}/versions/${encodeURIComponent(v.version_tag)}/file?rel_path=${encodeURIComponent(p.rel_path)}" alt="${esc(p.rel_path)}" />`).join("")}
+      ${previews.map((p) => `<img src="/api/assets/${encodeURIComponent(a.asset_id)}/versions/${encodeURIComponent(v.version_tag)}/file?rel_path=${encodeURIComponent(p.rel_path)}" alt="preview" />`).join("")}
     </div>
     <div class="kv-list" style="margin-top:12px">
       <div class="kv-row"><span class="kv-k">UUID</span><span>${esc(a.asset_uuid)}</span></div>
-      <div class="kv-row"><span class="kv-k">Method / License</span><span>${esc(v.generation_method)} / ${esc(v.source_license)}</span></div>
-      <div class="kv-row"><span class="kv-k">Dimensions (m)</span><span>${esc(JSON.stringify(v.dimensions_json))}</span></div>
-      <div class="kv-row"><span class="kv-k">Polygons (LOD0 / 1 / 2)</span><span>${v.polycount_lod0 ?? "?"} / ${v.polycount_lod1 ?? "?"} / ${v.polycount_lod2 ?? "?"}</span></div>
-      <div class="kv-row"><span class="kv-k">Tags</span><span>${esc(d.tags.join(", "))}</span></div>
+      <div class="kv-row"><span class="kv-k">License &amp; Provenance</span><span>${esc(v.source_license)} (Commercial: ${v.commercial_ok ? "Yes" : "Verify"}) • ${esc(v.generation_method)}</span></div>
+      <div class="kv-row"><span class="kv-k">LOD Polycounts</span><span>LOD0 ${v.polycount_lod0 ?? "-"} | LOD1 ${v.polycount_lod1 ?? "-"} | LOD2 ${v.polycount_lod2 ?? "-"}</span></div>
+      <div class="kv-row"><span class="kv-k">Dimensions (m)</span><span>${esc(JSON.stringify(v.dimensions_json || {}))}</span></div>
     </div>
-    <div class="btn-row" style="margin-top:12px">
-      <button class="btn secondary" onclick="exportUnityPkg('${esc(a.asset_id)}','${esc(v.version_tag)}')">Export Unity 6 URP Package</button>
+
+    <div class="card" style="margin-top:10px;padding:10px;background:#101621">
+      <h3 style="margin-bottom:6px">Where Used &amp; Multi-Project Reuse</h3>
+      <div style="font-size:12px;margin-bottom:6px">
+        Projects: ${(wu.projects || []).map((p) => `<span class="badge info">${esc(p.project_id)} ${esc(p.name)} (${esc(p.version_tag)})</span>`).join(" ") || "<span class='muted'>None linked yet</span>"}
+      </div>
+      <div style="font-size:12px;margin-bottom:8px">
+        Collections: ${(wu.collections || []).map((c) => `<span class="badge">${esc(c.collection_id)} ${esc(c.name)}</span>`).join(" ") || "<span class='muted'>None</span>"}
+        | Exports: ${(wu.exports || []).length}
+      </div>
+      <div class="form-row">
+        <input id="link-proj-name" placeholder="Link to project (e.g. NelloreCity)..." style="flex:1" />
+        <button class="btn" onclick="linkProjectUI('${esc(a.asset_id)}')">Link Project</button>
+        <input id="link-col-name" placeholder="Collection ID/Name..." style="flex:1" />
+        <button class="btn" onclick="linkCollectionUI('${esc(a.asset_id)}')">+ Collection</button>
+      </div>
     </div>
-    <div id="detail-action-msg" class="muted" style="margin-top:6px"></div>
+
     <h3 style="margin-top:14px">Versions &amp; Rollback</h3>
-    <table>
-      <tr><th>Version</th><th>State</th><th>Method</th><th>LOD0</th><th>Action</th></tr>
+    <div>
       ${d.versions.map((ver) => `
-        <tr>
-          <td><a href="#" style="color:#60a5fa" onclick="loadAssetDetail('${esc(a.asset_id)}','${esc(ver.version_tag)}');return false;">${esc(ver.version_tag)}</a></td>
-          <td>${esc(ver.lifecycle_state)}</td>
-          <td>${esc(ver.generation_method)}</td>
-          <td>${ver.polycount_lod0 ?? "-"}</td>
-          <td>${ver.version_tag !== a.approved_version && ver.lifecycle_state !== "QA_FAILED" ? `<button class="btn" onclick="rollbackVer('${esc(a.asset_id)}','${esc(ver.version_tag)}')">Rollback Here</button>` : (ver.version_tag === a.approved_version ? "Active Approved" : "-")}</td>
-        </tr>`).join("")}
-    </table>
-    <h3 style="margin-top:14px">Stored Vault Files (${d.files.length})</h3>
-    <div class="code-block" style="max-height:150px">${d.files.map((f) => `${f.role.padEnd(10)} ${f.rel_path} (${f.size_bytes} B)`).join("\n")}</div>
+        <div class="kv-row">
+          <span><strong>${esc(ver.version_tag)}</strong> (${esc(ver.lifecycle_state)}) — ${esc(ver.change_notes || ver.generation_method)}</span>
+          <span>
+            <button class="btn" onclick="loadAssetDetail('${esc(a.asset_id)}','${esc(ver.version_tag)}')">Inspect</button>
+            <button class="btn secondary" onclick="rollbackAsset('${esc(a.asset_id)}','${esc(ver.version_tag)}')">Set Current</button>
+          </span>
+        </div>`).join("")}
+    </div>
+    <h3 style="margin-top:14px">Export &amp; Downloads</h3>
+    <div class="btn-row">
+      <button class="btn primary" onclick="exportUnity('${esc(a.asset_id)}','${esc(v.version_tag)}')">Export Unity 6 Package</button>
+      ${glbUrl ? `<a class="btn secondary" href="${glbUrl}" download>Download GLB</a>` : ""}
+    </div>
+    <div id="asset-export-msg" class="muted" style="margin-top:6px"></div>
+    <h3 style="margin-top:14px">Files (SHA-256 Verified)</h3>
+    <div style="max-height:140px;overflow:auto">
+      ${d.files.map((f) => `
+        <div class="kv-row">
+          <span>${esc(f.role)} — <code>${esc(f.rel_path)}</code> (${f.size_bytes} B)</span>
+          <a class="badge" style="text-decoration:none" href="/api/assets/${encodeURIComponent(a.asset_id)}/versions/${encodeURIComponent(v.version_tag)}/file?rel_path=${encodeURIComponent(f.rel_path)}" download>Get</a>
+        </div>`).join("")}
+    </div>
   `;
-  init3DViewer(document.getElementById("viewer-box"), glbUrl);
+  init3DViewer(document.getElementById("viewer-3d-box"), glbUrl);
 };
 
-window.exportUnityPkg = async function (assetId, verTag) {
-  const msg = document.getElementById("detail-action-msg");
-  msg.textContent = "Exporting Unity 6 URP package...";
-  try {
-    const res = await api(`/api/assets/${encodeURIComponent(assetId)}/unity-package`, {
-      method: "POST", headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ project_name: "NelloreExpress", version_tag: verTag }),
-    });
-    msg.textContent = `Exported to: ${res.package_dir}`;
-  } catch (err) {
-    msg.textContent = `Export failed: ${err.message}`;
+window.toggleAssetFavorite = async function (assetId, fav) {
+  await api(`/api/assets/${encodeURIComponent(assetId)}/favorite`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ favorite: fav }) });
+  await loadAssetDetail(assetId);
+  searchAssets();
+};
+window.archiveAssetUI = async function (assetId) {
+  await api(`/api/assets/${encodeURIComponent(assetId)}/archive`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ reason: "Archived from Vault UI" }) });
+  await loadAssetDetail(assetId);
+  searchAssets();
+};
+window.restoreAssetUI = async function (assetId) {
+  await api(`/api/assets/${encodeURIComponent(assetId)}/restore`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ reason: "Restored from Vault UI" }) });
+  await loadAssetDetail(assetId);
+  searchAssets();
+};
+window.linkProjectUI = async function (assetId) {
+  const proj = document.getElementById("link-proj-name")?.value.trim();
+  if (!proj) return;
+  await api(`/api/assets/${encodeURIComponent(assetId)}/projects`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ project_name: proj }) });
+  await loadAssetDetail(assetId);
+};
+window.linkCollectionUI = async function (assetId) {
+  const col = document.getElementById("link-col-name")?.value.trim();
+  if (!col) return;
+  await api(`/api/collections/${encodeURIComponent(col)}/items`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ asset_id: assetId }) });
+  await loadAssetDetail(assetId);
+  loadCollectionsDropdown();
+};
+window.rollbackAsset = async function (assetId, ver) {
+  await api(`/api/assets/${encodeURIComponent(assetId)}/rollback`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ version_tag: ver, reason: "Dashboard rollback" }) });
+  loadAssetDetail(assetId, ver);
+};
+window.exportUnity = async function (assetId, ver) {
+  const res = await api(`/api/assets/${encodeURIComponent(assetId)}/unity-package`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ project_name: "NelloreExpress", version_tag: ver }) });
+  document.getElementById("asset-export-msg").textContent = `Exported ${res.export_id || ""}: ${res.package_dir}`;
+  loadAssetDetail(assetId, ver);
+};
+
+// --- HUB 3: ENGINES, EXTERNAL LINKS, PLANS & LIVE TIMERS ---
+
+window.loadEnginesOverview = async function () {
+  const data = await api("/api/engines/overview");
+  const plansBox = document.getElementById("plans-timer-grid");
+  plansBox.innerHTML = (data.plans || []).map((p) => {
+    const pct = p.quota_unit === "unlimited" ? 100 : (p.quota_limit > 0 ? Math.min(100, Math.round((p.quota_remaining / p.quota_limit) * 100)) : 0);
+    return `
+      <div class="card">
+        <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:6px">
+          <strong>${esc(p.plan_name)}</strong>
+          <span class="badge ${p.is_active ? "ok" : "warn"}">${p.is_active ? (p.is_paid ? `$${p.monthly_cost_usd}/mo Active` : "Free Active") : "Inactive / Not Subscribed"}</span>
+        </div>
+        <div class="kv-row"><span class="kv-k">Remaining Quota</span><span><strong>${p.quota_unit === "unlimited" ? "Unlimited" : `${p.quota_remaining} / ${p.quota_limit} ${p.quota_unit}`}</strong></span></div>
+        <div class="progress-track" style="margin:8px 0"><div class="progress-fill ${pct < 25 ? "amber" : ""}" style="width:${pct}%"></div></div>
+        <div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:6px">
+          ${p.quota_resets_at ? `<span class="countdown-chip" data-countdown-target="${esc(p.quota_resets_at)}" data-countdown-prefix="Resets in: ">Resets...</span>` : `<span class="badge">Reset: ${esc(p.reset_interval)}</span>`}
+          ${p.plan_expires_at ? `<span class="countdown-chip" style="color:#fcd34d" data-countdown-target="${esc(p.plan_expires_at)}" data-countdown-prefix="Expires in: ">Expires...</span>` : ""}
+        </div>
+        <div class="muted" style="font-size:11px;margin-top:8px">${esc(p.notes)}</div>
+      </div>`;
+  }).join("");
+
+  const dirBox = document.getElementById("engines-directory-grid");
+  dirBox.innerHTML = (data.engines || []).map((e) => `
+    <div class="card" style="background:#111620">
+      <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:6px">
+        <strong>${esc(e.display_name)}</strong>
+        <span class="badge ${e.provider_type === "PAID_API" ? "warn" : "ok"}">${esc(e.quality_tier)}</span>
+      </div>
+      <div style="font-size:11px;margin-bottom:6px">
+        Best for: ${(e.best_for || []).map((c) => `<span class="badge info">${esc(c)}</span>`).join(" ")}
+        • License: <code>${esc(e.license_spdx)}</code>
+      </div>
+      <div class="muted" style="font-size:12px;margin-bottom:8px">${esc(e.workflow_tip)}</div>
+      <div class="btn-row" style="margin:0">
+        <a class="btn" href="${esc(e.official_url)}" target="_blank" rel="noopener">Open Source / Docs</a>
+        ${e.supports_multiview ? `<span class="badge ok">Multi-View</span>` : ""}
+      </div>
+    </div>`).join("");
+
+  startCountdownLoop();
+};
+
+document.getElementById("plan-upsert-form").addEventListener("submit", async (e) => {
+  e.preventDefault();
+  const toIso = (val) => val ? new Date(val).toISOString() : null;
+  await api("/api/engines/plans", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({
+      provider_key: document.getElementById("pl-key").value,
+      plan_name: document.getElementById("pl-name").value,
+      quota_unit: document.getElementById("pl-unit").value,
+      quota_limit: Number(document.getElementById("pl-limit").value),
+      quota_used: Number(document.getElementById("pl-used").value),
+      monthly_cost_usd: Number(document.getElementById("pl-cost").value),
+      quota_resets_at: toIso(document.getElementById("pl-reset").value),
+      plan_expires_at: toIso(document.getElementById("pl-expiry").value),
+      is_paid: document.getElementById("pl-paid").checked,
+      is_active: document.getElementById("pl-active").checked,
+      notes: document.getElementById("pl-notes").value,
+    }),
+  });
+  await loadEnginesOverview();
+  await loadHealthAndHome();
+});
+
+// --- HUB 4: PROJECT CONTROL CENTER (14 MODULES, PHASES 1-8, REAL VERIFICATION) ---
+
+window.loadControlCenter = async function () {
+  controlCenterCache = await api("/api/control-center/overview");
+  const s = controlCenterCache.summary;
+  document.getElementById("cc-kpis").innerHTML = `
+    <div class="kpi">
+      <div class="label">Verified Complete %</div>
+      <div class="val" style="color:#6ee7b7">${s.verified_pct}% <span class="muted" style="font-size:12px">(${s.verified}/${s.total})</span></div>
+      <div class="progress-track" style="margin-top:6px"><div class="progress-fill" style="width:${s.verified_pct}%"></div></div>
+    </div>
+    <div class="kpi">
+      <div class="label">Implemented % (incl. Unverified)</div>
+      <div class="val" style="color:#93c5fd">${s.implementation_pct}% <span class="muted" style="font-size:12px">(${s.implemented_not_verified} waiting verify)</span></div>
+      <div class="progress-track" style="margin-top:6px"><div class="progress-fill blue" style="width:${s.implementation_pct}%"></div></div>
+    </div>
+    <div class="kpi"><div class="label">Blockers / Needs Review</div><div class="val" style="color:${s.blocked ? "#fca5a5" : "#cbd5e1"}">${s.blocked}</div></div>
+    <div class="kpi"><div class="label">Not Started / Planned</div><div class="val">${s.not_started} <span class="muted" style="font-size:12px">(${s.in_progress} active)</span></div></div>
+  `;
+  renderControlCenterView();
+};
+
+window.switchCCView = function (viewKey, btn) {
+  currentCCView = viewKey;
+  document.querySelectorAll("#cc-module-pills .pill-btn").forEach((b) => b.classList.remove("active"));
+  if (btn) btn.classList.add("active");
+  renderControlCenterView();
+};
+
+function statusBadge(st) {
+  if (st === "VERIFIED_COMPLETE") return `<span class="badge ok">VERIFIED COMPLETE</span>`;
+  if (st === "IMPLEMENTED_NOT_VERIFIED") return `<span class="badge warn">IMPLEMENTED — NOT VERIFIED</span>`;
+  if (st === "IN_PROGRESS") return `<span class="badge info">IN PROGRESS</span>`;
+  if (st === "BLOCKED" || st === "NEEDS_REVIEW") return `<span class="badge err">${esc(st.replace(/_/g, " "))}</span>`;
+  return `<span class="badge">${esc(st.replace(/_/g, " "))}</span>`;
+}
+
+function taskRowHtml(t) {
+  const icon = t.status === "VERIFIED_COMPLETE" ? "✅"
+    : t.status === "IMPLEMENTED_NOT_VERIFIED" ? "🧪"
+    : t.status === "IN_PROGRESS" ? "⏳"
+    : t.status === "BLOCKED" || t.status === "NEEDS_REVIEW" ? "⚠️" : "☐";
+  return `
+    <div class="cc-task-row" onclick="openTaskModal('${esc(t.task_id)}')">
+      <div style="display:flex;align-items:center;gap:10px;min-width:0">
+        <span class="chk-icon">${icon}</span>
+        <div>
+          <div><strong>${esc(t.title)}</strong> ${t.is_founder_gated ? `<span class="badge warn">Gate ${esc(t.founder_gate_id)}</span>` : ""}</div>
+          <div class="muted" style="font-size:11px">${esc(t.task_id)} • ${esc(t.description)}</div>
+        </div>
+      </div>
+      <div style="flex-shrink:0">${statusBadge(t.status)}</div>
+    </div>`;
+}
+
+window.renderControlCenterView = function () {
+  if (!controlCenterCache) return;
+  const body = document.getElementById("cc-main-body");
+  const q = (document.getElementById("cc-search")?.value || "").trim().toLowerCase();
+  const stFilter = document.getElementById("cc-status-filter")?.value || "";
+  const matchTask = (t) => (!q || [t.task_id, t.title, t.description, t.phase_code].join(" ").toLowerCase().includes(q)) && (!stFilter || t.status === stFilter);
+
+  if (currentCCView === "roadmap") {
+    body.innerHTML = controlCenterCache.phases.map((p, idx) => {
+      const ts = p.tasks.filter(matchTask);
+      if (q || stFilter ? ts.length === 0 : false) return "";
+      return `
+        <details class="cc-phase-card" ${idx < 4 ? "open" : ""}>
+          <summary class="cc-phase-head">
+            <div>
+              <strong>${esc(p.title)}</strong>
+              <div class="muted" style="font-size:11px">${esc(p.vision_summary)}</div>
+            </div>
+            <div style="min-width:190px;text-align:right">
+              <div style="font-size:12px">Verified <strong>${p.verified_pct}%</strong> (${p.verified}/${p.total})</div>
+              <div class="progress-track" style="margin-top:4px"><div class="progress-fill" style="width:${p.verified_pct}%"></div></div>
+            </div>
+          </summary>
+          <div>${ts.map(taskRowHtml).join("") || `<div class="muted" style="padding:10px">No matching tasks.</div>`}</div>
+        </details>`;
+    }).join("") || `<div class="card muted">No roadmap items match filter.</div>`;
+    return;
+  }
+
+  if (["ai_tech", "quality_3d", "asset_library", "marketplace", "infrastructure"].includes(currentCCView)) {
+    const mod = controlCenterCache.modules[currentCCView] || { tasks: [], verified_pct: 0, implementation_pct: 0, total: 0 };
+    const ts = mod.tasks.filter(matchTask);
+    body.innerHTML = `
+      <div class="card">
+        <div class="header-row"><h3>${esc(currentCCView.toUpperCase())} Module (${mod.verified_pct}% Verified | ${mod.implementation_pct}% Implemented)</h3></div>
+        ${ts.map(taskRowHtml).join("") || `<div class="muted">No tasks match filter.</div>`}
+      </div>`;
+    return;
+  }
+
+  if (currentCCView === "testing") {
+    body.innerHTML = `
+      <div class="card">
+        <h3>Automated Verification Runs &amp; Evidence Ledger</h3>
+        ${(controlCenterCache.verification_runs || []).map((r) => `
+          <div class="kv-row">
+            <span><strong>${esc(r.run_id)}</strong> (${esc(r.triggered_by)}, scope=<code>${esc(r.summary.scope)}</code>, commit=<code>${esc(r.git_commit_sha || "-")}</code>)</span>
+            <span>${r.overall_pass ? `<span class="badge ok">PASS</span>` : `<span class="badge err">REOPENED ${r.summary.reopened}</span>`} • verified ${r.summary.verified_complete}/${r.summary.tasks_checked}</span>
+          </div>`).join("") || `<div class="muted">No verification runs recorded yet. Click 'Run Quick Verify' above.</div>`}
+      </div>`;
+    return;
+  }
+
+  if (currentCCView === "pending") {
+    const ts = (controlCenterCache.pending_tasks || []).filter(matchTask);
+    body.innerHTML = `<div class="card"><h3>Next Pending &amp; Unverified Actions</h3>${ts.map(taskRowHtml).join("") || `<div class="muted">None pending in filter.</div>`}</div>`;
+    return;
+  }
+
+  if (currentCCView === "blockers") {
+    const ts = (controlCenterCache.blockers || []).filter(matchTask);
+    body.innerHTML = `<div class="card"><h3>Active Blockers &amp; Needs-Review Items</h3>${ts.map(taskRowHtml).join("") || `<div class="muted">Zero blocked items right now.</div>`}</div>`;
+    return;
+  }
+
+  if (currentCCView === "gates") {
+    body.innerHTML = `<div class="card"><h3>Founder Decisions &amp; Approval Gates (G0–G8)</h3>${(controlCenterCache.founder_gates || []).map((g) => `
+      <div class="kv-row" style="padding:10px 0;align-items:center">
+        <div>
+          <strong>${esc(g.title)}</strong>
+          <div class="muted" style="font-size:11px">${esc(g.notes || "Awaiting Founder review")} ${g.decided_at ? `• ${esc(g.decided_at)}` : ""}</div>
+        </div>
+        <div class="btn-row" style="margin:0">
+          <span class="badge ${g.decision === "APPROVED" ? "ok" : g.decision === "REJECTED" ? "err" : "warn"}">${esc(g.decision)}</span>
+          <button class="btn secondary" onclick="decideFounderGate('${esc(g.gate_id)}','APPROVED')">Approve</button>
+          <button class="btn" onclick="decideFounderGate('${esc(g.gate_id)}','REVISION_REQUESTED')">Revise</button>
+        </div>
+      </div>`).join("")}</div>`;
+    return;
+  }
+
+  if (currentCCView === "history") {
+    body.innerHTML = `<div class="card"><h3>Immutable Development &amp; Verification History</h3>${(controlCenterCache.history || []).map((h) => `
+      <div class="kv-row">
+        <span><code>${esc(h.task_id)}</code>: ${esc(h.old_status || "-")} &rarr; <strong>${esc(h.new_status)}</strong> — ${esc(h.reason)}</span>
+        <span class="muted" style="font-size:11px">${esc(h.changed_at)}</span>
+      </div>`).join("") || `<div class="muted">No status transitions recorded yet.</div>`}</div>`;
   }
 };
 
-window.rollbackVer = async function (assetId, verTag) {
-  await api(`/api/assets/${encodeURIComponent(assetId)}/rollback`, {
-    method: "POST", headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ version_tag: verTag, reason: "Dashboard rollback" }),
+window.runControlVerification = async function (scope, taskId = null) {
+  const msg = document.getElementById("cc-verify-msg");
+  msg.textContent = scope === "full"
+    ? "Running real pytest + capability + vault audit verification (may take 30–180s)..."
+    : "Running real fast capability + vault integrity verification...";
+  const res = await api("/api/control-center/verify", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ scope, task_id: taskId }),
   });
-  loadAssetDetail(assetId, verTag);
+  msg.textContent = `Run ${res.run_id} finished: checked=${res.summary.tasks_checked}, verified=${res.summary.verified_complete}, reopened=${res.summary.reopened}`;
+  await loadControlCenter();
 };
+
+window.discoverControlTasks = async function () {
+  const res = await api("/api/control-center/discover", { method: "POST" });
+  document.getElementById("cc-verify-msg").textContent = `Task discovery finished: proposed ${res.discovered_count} new task(s).`;
+  await loadControlCenter();
+};
+
+window.decideFounderGate = async function (gateId, decision) {
+  const notes = prompt(`Notes for Gate ${gateId} (${decision}):`, "") ?? "";
+  await api(`/api/control-center/gates/${encodeURIComponent(gateId)}`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ decision, notes }),
+  });
+  await loadControlCenter();
+};
+
+window.openTaskModal = async function (taskId) {
+  const d = await api(`/api/control-center/tasks/${encodeURIComponent(taskId)}`);
+  const t = d.task;
+  document.getElementById("modal-task-title").textContent = `${t.task_id} — ${t.title}`;
+  document.getElementById("modal-task-body").innerHTML = `
+    <div style="margin-bottom:10px">${statusBadge(t.status)} ${t.is_founder_gated ? `<span class="badge warn">Founder Gate ${esc(t.founder_gate_id)} Required</span>` : ""}</div>
+    <p>${esc(t.description)}</p>
+    <div class="btn-row" style="margin-bottom:12px">
+      <button class="btn primary" onclick="verifySingleTaskModal('${esc(t.task_id)}')">Verify This Task Now (Real Run)</button>
+    </div>
+    <h3>Acceptance Criteria</h3>
+    ${(d.acceptance_criteria || []).map((c) => `<div class="kv-row"><span>${esc(c.label)}</span><code>${esc(c.verifier_type)}: ${esc(c.verifier_target)}</code></div>`).join("") || "<div class='muted'>Future phase criteria not yet defined.</div>"}
+    <h3 style="margin-top:12px">Latest Evidence</h3>
+    <div style="max-height:140px;overflow:auto">
+      ${(d.evidence || []).map((ev) => `<div class="kv-row"><span>${ev.passed ? "✅ PASS" : "❌ FAIL"} — ${esc(ev.details_json)}</span><span class="muted" style="font-size:11px">${esc(ev.created_at)}</span></div>`).join("") || "<div class='muted'>No verification evidence recorded yet.</div>"}
+    </div>
+    <h3 style="margin-top:12px">Status History</h3>
+    <div style="max-height:140px;overflow:auto">
+      ${(d.history || []).map((h) => `<div class="kv-row"><span>${esc(h.old_status)} &rarr; ${esc(h.new_status)}: ${esc(h.reason)}</span><span class="muted" style="font-size:11px">${esc(h.changed_at)}</span></div>`).join("") || "<div class='muted'>Initial state.</div>"}
+    </div>
+  `;
+  document.getElementById("task-modal").classList.add("open");
+};
+
+window.verifySingleTaskModal = async function (taskId) {
+  await runControlVerification("task", taskId);
+  await openTaskModal(taskId);
+};
+
+window.closeTaskModal = function () {
+  document.getElementById("task-modal").classList.remove("open");
+};
+
+// --- HUB 5: SYSTEM, UNITY, COMPARE, BACKUPS, CONFIG & HF TOKEN ---
 
 window.compareAssets = async function () {
-  const lId = document.getElementById("cmp-left-id").value.trim();
-  const rId = document.getElementById("cmp-right-id").value.trim();
-  const lVer = document.getElementById("cmp-left-ver").value.trim();
-  const rVer = document.getElementById("cmp-right-ver").value.trim();
-  const qs = new URLSearchParams({ left_id: lId, right_id: rId });
-  if (lVer) qs.set("left_ver", lVer);
-  if (rVer) qs.set("right_ver", rVer);
-
-  const el = document.getElementById("compare-result");
-  try {
-    const res = await api(`/api/compare?${qs.toString()}`);
-    el.innerHTML = [res.left, res.right].map((side) => {
-      const prev = side.files.find((f) => f.role === "preview");
-      const imgTag = prev
-        ? `<img style="width:100%;max-height:200px;object-fit:contain;border-radius:6px;background:#0b0e14" src="/api/assets/${encodeURIComponent(side.asset.asset_id)}/versions/${encodeURIComponent(side.version.version_tag)}/file?rel_path=${encodeURIComponent(prev.rel_path)}" />`
-        : "";
-      return `
-        <div class="card">
-          <h3>${esc(side.asset.asset_id)} (${esc(side.version.version_tag)})</h3>
-          ${imgTag}
-          <div class="kv-list" style="margin-top:8px">
-            <div class="kv-row"><span class="kv-k">Name</span><span>${esc(side.asset.name)}</span></div>
-            <div class="kv-row"><span class="kv-k">State</span><span>${esc(side.version.lifecycle_state)}</span></div>
-            <div class="kv-row"><span class="kv-k">Method</span><span>${esc(side.version.generation_method)}</span></div>
-            <div class="kv-row"><span class="kv-k">LOD0 / 1 / 2</span><span>${side.version.polycount_lod0} / ${side.version.polycount_lod1} / ${side.version.polycount_lod2}</span></div>
-            <div class="kv-row"><span class="kv-k">Dimensions</span><span>${esc(JSON.stringify(side.version.dimensions_json))}</span></div>
-          </div>
-        </div>`;
-    }).join("");
-  } catch (err) {
-    el.innerHTML = `<div class="card">${esc(err.message)}</div>`;
-  }
+  const params = new URLSearchParams({
+    left_id: document.getElementById("cmp-left-id").value.trim(),
+    right_id: document.getElementById("cmp-right-id").value.trim(),
+  });
+  const lv = document.getElementById("cmp-left-ver").value.trim();
+  const rv = document.getElementById("cmp-right-ver").value.trim();
+  if (lv) params.set("left_ver", lv);
+  if (rv) params.set("right_ver", rv);
+  const res = await api(`/api/compare?${params.toString()}`);
+  const renderSide = (side, label) => {
+    const a = side.asset, v = side.version, prev = side.files.filter((f) => f.role === "preview");
+    return `<div class="card"><h3>${label}: ${esc(a.asset_id)} (${esc(v.version_tag)})</h3>
+      <div class="kv-list">
+        <div class="kv-row"><span class="kv-k">Name</span><span>${esc(a.name)}</span></div>
+        <div class="kv-row"><span class="kv-k">LOD0/1/2</span><span>${v.polycount_lod0}/${v.polycount_lod1}/${v.polycount_lod2}</span></div>
+        <div class="kv-row"><span class="kv-k">License</span><span>${esc(v.source_license)}</span></div>
+      </div>
+      <div class="preview-grid">${prev.map((p) => `<img src="/api/assets/${encodeURIComponent(a.asset_id)}/versions/${encodeURIComponent(v.version_tag)}/file?rel_path=${encodeURIComponent(p.rel_path)}" />`).join("")}</div>
+    </div>`;
+  };
+  document.getElementById("compare-result").innerHTML = renderSide(res.left, "Left") + renderSide(res.right, "Right");
 };
 
 window.loadUnityStatus = async function () {
   const u = await api("/api/unity/status");
-  document.getElementById("unity-status-box").innerHTML = [
-    ["Unity Editor", u.unity_exe_exists ? u.unity_exe : "Missing"],
-    ["Project Path", u.project_exists ? u.unity_project_path : "Missing"],
-    ["Sandbox Scene", u.sandbox_scene_exists ? "Studio3D_VehicleSandbox.unity Ready" : "Not Yet Created"],
-    ["Staged Assets", u.staged_assets.join(", ") || "None"],
-  ].map(([k, v]) => `<div class="kv-row"><span class="kv-k">${esc(k)}</span><span>${esc(v)}</span></div>`).join("");
-  document.getElementById("unity-report-pre").textContent = JSON.stringify(u.last_verification_report, null, 2);
+  document.getElementById("unity-status-box").innerHTML = `
+    <div class="kv-list">
+      <div class="kv-row"><span class="kv-k">Unity Project</span><span>${esc(u.unity_project_path)}</span></div>
+      <div class="kv-row"><span class="kv-k">Staged Assets</span><span>${esc(u.staged_assets.join(", ") || "None")}</span></div>
+      <div class="kv-row"><span class="kv-k">Sandbox Scene</span><span>${u.sandbox_scene_exists ? "Ready" : "Will auto-create"}</span></div>
+    </div>`;
+  document.getElementById("unity-report-pre").textContent = JSON.stringify(u.last_verification_report || { note: "No verification run yet." }, null, 2);
 };
 
 window.integrateUnity = async function (verify) {
-  const id = document.getElementById("u-asset-id").value.trim();
+  const assetId = document.getElementById("u-asset-id").value.trim();
   const out = document.getElementById("unity-action-out");
-  out.textContent = verify ? "Staging and launching Unity 6 batchmode verification..." : "Staging isolated Unity assets...";
-  try {
-    const res = await api(`/api/unity/integrate/${encodeURIComponent(id)}?verify=${verify}`, { method: "POST" });
-    out.textContent = JSON.stringify(res, null, 2);
-    loadUnityStatus();
-  } catch (err) {
-    out.textContent = `Error: ${err.message}`;
-  }
+  out.textContent = verify ? "Staging into Unity sandbox + running headless Unity verification..." : "Staging isolated prefab package...";
+  const res = await api(`/api/unity/integrate/${encodeURIComponent(assetId)}?verify=${verify}`, { method: "POST" });
+  out.textContent = JSON.stringify(res, null, 2);
+  loadUnityStatus();
 };
 
 window.loadOpsTabs = async function () {
-  const [jobs, logs, errs] = await Promise.all([api("/api/jobs"), api("/api/logs"), api("/api/errors")]);
-  document.getElementById("jobs-table-wrap").innerHTML = `
-    <table>
-      <tr><th>Job ID</th><th>Type</th><th>Status</th><th>Created</th><th>Error / Result</th></tr>
-      ${jobs.jobs.map((j) => `
-        <tr>
-          <td>${esc(j.job_id)}</td>
-          <td>${esc(j.job_type)}</td>
-          <td><span class="badge ${j.status === "SUCCEEDED" ? "ok" : j.status === "FAILED" ? "err" : "warn"}">${esc(j.status)}</span></td>
-          <td>${esc(j.created_at)}</td>
-          <td>${esc(j.error_message || JSON.stringify(j.result_json || {}))}</td>
-        </tr>`).join("")}
-    </table>`;
-  document.getElementById("logs-pre").textContent = logs.lines.join("\n") || "(No logs yet)";
+  const [jobs, errs, logs] = await Promise.all([api("/api/jobs?limit=40"), api("/api/errors"), api("/api/logs?lines=80")]);
+  document.getElementById("jobs-table-wrap").innerHTML = `<table>
+    <thead><tr><th>Job ID</th><th>Type</th><th>Status</th><th>Asset ID</th><th>Created</th></tr></thead>
+    <tbody>${jobs.jobs.map((j) => `<tr><td><code>${esc(j.job_id)}</code></td><td>${esc(j.job_type)}</td><td><span class="badge ${j.status === "SUCCEEDED" ? "ok" : j.status === "FAILED" ? "err" : "warn"}">${esc(j.status)}</span></td><td>${esc(j.payload_json?.asset_id || "-")}</td><td>${esc(j.created_at)}</td></tr>`).join("")}</tbody></table>`;
   document.getElementById("errors-pre").textContent = JSON.stringify(errs, null, 2);
+  document.getElementById("logs-pre").textContent = logs.lines.join("\n") || "No log entries yet.";
 };
 
 window.loadStorageAndBackups = async function () {
   const [st, bk] = await Promise.all([api("/api/storage"), api("/api/backups")]);
-  document.getElementById("storage-box").innerHTML =
-    `<div class="kv-row"><span class="kv-k">Vault Disk Free</span><span>${st.disk_free_gb} / ${st.disk_total_gb} GB</span></div>` +
-    Object.entries(st.folders).map(([k, v]) =>
-      `<div class="kv-row"><span class="kv-k">${esc(k)}/</span><span>${v.mb} MB (${v.file_count} files)</span></div>`
-    ).join("");
-
+  document.getElementById("storage-box").innerHTML = `<div class="kv-list">` +
+    `<div class="kv-row"><span class="kv-k">Vault Free Space</span><span>${st.disk_free_gb} / ${st.disk_total_gb} GB</span></div>` +
+    Object.entries(st.folders).map(([k, v]) => `<div class="kv-row"><span class="kv-k">${esc(k)}/</span><span>${v.mb} MB (${v.file_count} files)</span></div>`).join("") +
+    `</div>`;
   document.getElementById("backups-list").innerHTML = bk.snapshots.map((s) => `
     <div class="asset-item">
       <div style="display:flex;justify-content:space-between;align-items:center">
         <strong>${esc(s.name)}</strong>
-        <div class="btn-row" style="margin:0">
-          <button class="btn" onclick="verifyBackup('${esc(s.name)}')">Verify</button>
-          <button class="btn danger" onclick="restoreBackup('${esc(s.name)}')">Restore DB</button>
-        </div>
+        <div><button class="btn" onclick="verifyBackup('${esc(s.name)}')">Verify</button> <button class="btn danger" onclick="restoreBackup('${esc(s.name)}')">Restore</button></div>
       </div>
       <div class="muted" style="font-size:11px;margin-top:4px">Label: ${esc(s.label)} | Files: ${s.file_count ?? "?"}</div>
-    </div>
-  `).join("") || `<div class="muted">No backup snapshots yet.</div>`;
+    </div>`).join("") || `<div class="muted">No backup snapshots yet.</div>`;
 };
 
-window.cleanStaging = async function () {
-  const res = await api("/api/storage/clean-staging", { method: "POST" });
-  document.getElementById("staging-out").textContent = JSON.stringify(res, null, 2);
-  loadStorageAndBackups();
-};
-
-window.auditVault = async function () {
-  const out = document.getElementById("staging-out");
-  out.textContent = "Verifying SHA-256 checksums across all vault assets...";
-  const res = await api("/api/storage/audit", { method: "POST" });
-  out.textContent = JSON.stringify(res, null, 2);
-};
-
-window.reindexVault = async function () {
-  const out = document.getElementById("staging-out");
-  out.textContent = "Reindexing SQLite database from on-disk JSON sidecars...";
-  const res = await api("/api/storage/reindex", { method: "POST" });
-  out.textContent = JSON.stringify(res, null, 2);
-  loadHealthAndHome();
-};
-
-window.exportGithubCatalog = async function () {
-  const msg = document.getElementById("catalog-export-msg");
-  if (msg) msg.textContent = "Exporting sanitized 3D catalog into docs/ for GitHub Pages...";
-  const res = await api("/api/catalog/export", { method: "POST" });
-  if (msg) msg.textContent = `Exported ${res.asset_count} asset(s) to ${res.docs_dir}. Run: git add docs; git commit -m "Update catalog"; git push`;
-};
-
-window.createBackup = async function () {
-  const label = document.getElementById("bk-label").value.trim() || "dashboard";
-  await api(`/api/backups?label=${encodeURIComponent(label)}`, { method: "POST" });
-  loadStorageAndBackups();
-};
-
-window.verifyBackup = async function (name) {
-  const res = await api("/api/backups/verify", {
-    method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ snapshot_name: name }),
-  });
-  alert(`Snapshot ${res.snapshot} verified: ${res.verified}`);
-};
-
-window.restoreBackup = async function (name) {
-  if (!confirm(`Restore active SQLite DB from snapshot ${name}?`)) return;
-  const res = await api("/api/backups/restore", {
-    method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ snapshot_name: name }),
-  });
-  alert(`Restored DB from ${res.restored_from}`);
-  loadHealthAndHome();
-};
+window.cleanStaging = async () => { document.getElementById("staging-out").textContent = JSON.stringify(await api("/api/storage/clean-staging", { method: "POST" }), null, 2); loadStorageAndBackups(); };
+window.auditVault = async () => { document.getElementById("staging-out").textContent = JSON.stringify(await api("/api/storage/audit", { method: "POST" }), null, 2); };
+window.reindexVault = async () => { document.getElementById("staging-out").textContent = JSON.stringify(await api("/api/storage/reindex", { method: "POST" }), null, 2); loadHealthAndHome(); };
+window.exportGithubCatalog = async () => { const r = await api("/api/catalog/export", { method: "POST" }); const el = document.getElementById("catalog-export-msg"); if (el) el.textContent = `Exported ${r.asset_count} asset(s) into docs/.`; };
+window.createBackup = async () => { await api(`/api/backups?label=${encodeURIComponent(document.getElementById("bk-label").value.trim() || "dashboard")}`, { method: "POST" }); loadStorageAndBackups(); };
+window.verifyBackup = async (n) => { const r = await api("/api/backups/verify", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ snapshot_name: n }) }); alert(`Verified: ${r.verified}`); };
+window.restoreBackup = async (n) => { if (confirm(`Restore DB from ${n}?`)) { await api("/api/backups/restore", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ snapshot_name: n }) }); loadHealthAndHome(); } };
 
 window.loadConfigAndAI = async function () {
   const [ai, cfg] = await Promise.all([api("/api/ai/backends"), api("/api/config")]);
   document.getElementById("ai-backends-box").innerHTML =
-    `<div class="kv-row"><span class="kv-k">HF ZeroGPU Free Quota Remaining</span><span>${ai.hf_zerogpu_remaining_sec} / ${ai.hf_zerogpu_daily_limit_sec} sec today</span></div>` +
-    `<div class="kv-row"><span class="kv-k">HF Token Status (Vault-Only)</span><span class="badge ${ai.hf_token_configured ? "ok" : "warn"}">${ai.hf_token_configured ? "Configured" : "Not Set"}</span></div>` +
-    Object.entries(ai.backends).map(([name, info]) => `
-      <div class="kv-row">
-        <span><strong>${esc(name)}</strong> <span class="badge">${info.is_cloud ? "Cloud" : "Local"}</span> (${esc(info.license)})</span>
-        <span class="badge ${info.available ? "ok" : "warn"}">${info.available ? "Available" : "Unavailable"}</span>
-      </div>
-      <div class="muted" style="font-size:11px;margin-bottom:6px">${esc(info.reason)}</div>
-    `).join("");
-
-  document.getElementById("cfg-readonly").innerHTML = [
-    ["Vault Root", cfg.vault_root],
-    ["Blender Exe", cfg.blender_exe],
-    ["Unity Exe", cfg.unity_exe],
-    ["Allow Paid APIs", String(cfg.generation.allow_paid_apis)],
-  ].map(([k, v]) => `<div class="kv-row"><span class="kv-k">${esc(k)}</span><span>${esc(v)}</span></div>`).join("");
-
+    `<div class="kv-row"><span class="kv-k">HF ZeroGPU Quota Left</span><span>${ai.hf_zerogpu_remaining_sec} / ${ai.hf_zerogpu_daily_limit_sec} s</span></div>` +
+    `<div class="kv-row"><span class="kv-k">HF Token (Vault-Only)</span><span class="badge ${ai.hf_token_configured ? "ok" : "warn"}">${ai.hf_token_configured ? "Configured" : "Not Set"}</span></div>`;
+  document.getElementById("cfg-readonly").innerHTML = [["Vault Root", cfg.vault_root], ["Allow Paid APIs", String(cfg.generation.allow_paid_apis)]].map(([k, v]) => `<div class="kv-row"><span class="kv-k">${esc(k)}</span><span>${esc(v)}</span></div>`).join("");
   document.getElementById("cfg-log-level").value = cfg.log_level;
   document.getElementById("cfg-hf-quota").value = cfg.generation.hf_zerogpu_daily_limit_sec;
   document.getElementById("cfg-max-snaps").value = cfg.backup.max_snapshots_to_keep;
@@ -714,14 +1003,15 @@ window.loadConfigAndAI = async function () {
 
 document.getElementById("cfg-form").addEventListener("submit", async (e) => {
   e.preventDefault();
-  const payload = {
-    log_level: document.getElementById("cfg-log-level").value,
-    hf_zerogpu_daily_limit_sec: Number(document.getElementById("cfg-hf-quota").value),
-    max_snapshots_to_keep: Number(document.getElementById("cfg-max-snaps").value),
-    prefer_offline_fallback: document.getElementById("cfg-offline-fallback").checked,
-  };
   await api("/api/config", {
-    method: "PATCH", headers: { "Content-Type": "application/json" }, body: JSON.stringify(payload),
+    method: "PATCH",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({
+      log_level: document.getElementById("cfg-log-level").value,
+      hf_zerogpu_daily_limit_sec: Number(document.getElementById("cfg-hf-quota").value),
+      max_snapshots_to_keep: Number(document.getElementById("cfg-max-snaps").value),
+      prefer_offline_fallback: document.getElementById("cfg-offline-fallback").checked,
+    }),
   });
   document.getElementById("cfg-save-msg").textContent = "Configuration saved.";
 });
@@ -729,12 +1019,7 @@ document.getElementById("cfg-form").addEventListener("submit", async (e) => {
 window.saveHfToken = async function (clear = false) {
   const inp = document.getElementById("hf-token-input");
   const msg = document.getElementById("hf-token-msg");
-  const val = clear ? "" : (inp?.value || "").trim();
-  const res = await api("/api/ai/hf-token", {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ hf_token: val }),
-  });
+  const res = await api("/api/ai/hf-token", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ hf_token: clear ? "" : (inp?.value || "").trim() }) });
   if (clear && inp) inp.value = "";
   if (msg) msg.textContent = res.hf_token_configured ? "HF token saved safely inside Vault." : "HF token cleared.";
   loadConfigAndAI();
@@ -742,37 +1027,28 @@ window.saveHfToken = async function (clear = false) {
 
 const stageWrap = document.getElementById("studio-stage-wrap");
 if (stageWrap) {
-  stageWrap.addEventListener("dragover", (e) => {
-    e.preventDefault();
-    const vp = document.getElementById("studio-3d-stage");
-    if (vp) vp.classList.add("drag-over");
-  });
-  stageWrap.addEventListener("dragleave", () => {
-    const vp = document.getElementById("studio-3d-stage");
-    if (vp) vp.classList.remove("drag-over");
-  });
+  stageWrap.addEventListener("dragover", (e) => { e.preventDefault(); document.getElementById("studio-3d-stage")?.classList.add("drag-over"); });
+  stageWrap.addEventListener("dragleave", () => document.getElementById("studio-3d-stage")?.classList.remove("drag-over"));
   stageWrap.addEventListener("drop", (e) => {
     e.preventDefault();
-    const vp = document.getElementById("studio-3d-stage");
-    if (vp) vp.classList.remove("drag-over");
+    document.getElementById("studio-3d-stage")?.classList.remove("drag-over");
     const dropped = Array.from(e.dataTransfer?.files || []);
     if (!dropped.length) return;
     const modelFiles = dropped.filter((f) => /\.(glb|gltf|obj|fbx)$/i.test(f.name));
     const imgFiles = dropped.filter((f) => /\.(png|jpe?g|webp)$/i.test(f.name));
     if (modelFiles.length && document.getElementById("f-ext-model")) {
-      const dt = new DataTransfer();
-      dt.items.add(modelFiles[0]);
+      const dt = new DataTransfer(); dt.items.add(modelFiles[0]);
       document.getElementById("f-ext-model").files = dt.files;
       document.getElementById("f-backend").value = "external_import";
     }
     if (imgFiles.length && document.getElementById("f-images")) {
-      const dt = new DataTransfer();
-      imgFiles.slice(0, 4).forEach((f) => dt.items.add(f));
+      const dt = new DataTransfer(); imgFiles.slice(0, 4).forEach((f) => dt.items.add(f));
       document.getElementById("f-images").files = dt.files;
       if (!modelFiles.length) document.getElementById("f-backend").value = "hf_zerogpu";
     }
+    updateStudioEngineAdvice();
     const out = document.getElementById("analyze-output");
-    if (out) out.textContent = `Loaded ${dropped.length} dropped file(s) into Factory. Set name/length and click Generate & Save Asset.`;
+    if (out) out.textContent = `Loaded ${dropped.length} dropped file(s) into Factory.`;
   });
 }
 
@@ -781,3 +1057,4 @@ window.refreshAll = async function () {
 };
 
 refreshAll();
+updateStudioEngineAdvice();

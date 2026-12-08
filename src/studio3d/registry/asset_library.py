@@ -117,15 +117,28 @@ class AssetLibrary:
                     next_seq = 1
             asset_id = f"{prefix}{next_seq:06d}"
 
+            ast_row = conn.execute(
+                "SELECT public_ast_id FROM assets WHERE public_ast_id LIKE 'AST-%' ORDER BY public_ast_id DESC LIMIT 1"
+            ).fetchone()
+            next_ast_seq = 1
+            if ast_row is not None and ast_row["public_ast_id"]:
+                try:
+                    next_ast_seq = int(str(ast_row["public_ast_id"]).split("-")[-1]) + 1
+                except ValueError:
+                    next_ast_seq = 1
+            public_ast_id = f"AST-{next_ast_seq:06d}"
+
             record = AssetRecord(
                 asset_uuid=asset_uuid,
                 asset_id=asset_id,
+                public_ast_id=public_ast_id,
                 category=cat,
                 subtype=sub,
                 name=clean_name,
                 description=description.strip(),
                 derived_from_uuid=derived_uuid,
                 derived_from_ver=derived_from_version,
+                is_favorite=False,
                 status="ACTIVE",
                 created_at=now,
                 updated_at=now,
@@ -134,14 +147,15 @@ class AssetLibrary:
             conn.execute(
                 """
                 INSERT INTO assets (
-                    asset_uuid, asset_id, category, subtype, name, description,
+                    asset_uuid, asset_id, public_ast_id, category, subtype, name, description,
                     current_version, approved_version, derived_from_uuid,
-                    derived_from_ver, status, created_at, updated_at
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    derived_from_ver, is_favorite, status, created_at, updated_at
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 """,
                 (
                     record.asset_uuid,
                     record.asset_id,
+                    record.public_ast_id,
                     record.category,
                     record.subtype,
                     record.name,
@@ -150,6 +164,7 @@ class AssetLibrary:
                     record.approved_version,
                     record.derived_from_uuid,
                     record.derived_from_ver,
+                    0,
                     record.status,
                     record.created_at,
                     record.updated_at,
@@ -574,22 +589,35 @@ class AssetLibrary:
     ) -> None:
         """Record reuse of a specific asset version in a game/project."""
         asset = self.get_asset(asset_id)
-        self.get_version(asset_id, version_tag)
+        self.get_version(asset.asset_id, version_tag)
         now = utc_now_iso()
+        clean_proj = project_name.strip()
+        proj = self.ensure_project(clean_proj)
         with self.db.transaction() as conn:
             conn.execute(
                 """
                 INSERT INTO project_usages (asset_uuid, version_tag, project_name, target_path, exported_at, notes)
                 VALUES (?, ?, ?, ?, ?, ?)
                 """,
-                (asset.asset_uuid, version_tag, project_name.strip(), target_path, now, notes),
+                (asset.asset_uuid, version_tag, clean_proj, target_path, now, notes),
+            )
+            conn.execute(
+                """
+                INSERT INTO project_assets (project_uuid, asset_uuid, version_tag, notes, linked_at)
+                VALUES (?, ?, ?, ?, ?)
+                ON CONFLICT(project_uuid, asset_uuid) DO UPDATE SET
+                    version_tag = excluded.version_tag,
+                    notes = CASE WHEN excluded.notes != '' THEN excluded.notes ELSE project_assets.notes END,
+                    linked_at = excluded.linked_at
+                """,
+                (proj["project_uuid"], asset.asset_uuid, version_tag, notes, now),
             )
             self._log_event(
                 conn,
                 asset.asset_uuid,
                 version_tag,
                 "USED_IN_PROJECT",
-                {"project": project_name.strip(), "target_path": target_path},
+                {"project": clean_proj, "project_id": proj["project_id"], "target_path": target_path},
                 now,
             )
             self._sync_fts(conn, asset.asset_uuid)
@@ -745,24 +773,37 @@ class AssetLibrary:
         version: Optional[str] = None,
         lifecycle_state: Optional[LifecycleState] = None,
         status: Optional[str] = "ACTIVE",
+        favorite_only: bool = False,
+        collection_id: Optional[str] = None,
+        include_archived: bool = False,
         limit: int = 50,
     ) -> list[AssetRecord]:
-        """Search assets across ID, FTS5 keywords, category, project, version, and status."""
+        """Search assets across ID, AST ID, FTS5 keywords, category, project, collections, favorites, and status."""
         clauses: list[str] = []
         params: list[Any] = []
 
         if asset_id:
-            clauses.append("a.asset_id = ?")
-            params.append(asset_id.strip().upper())
+            clean_id = asset_id.strip().upper()
+            clauses.append("(a.asset_id = ? OR a.public_ast_id = ?)")
+            params.extend([clean_id, clean_id])
         if category:
             clauses.append("a.category = ?")
             params.append(category.strip().upper())
         if subtype:
             clauses.append("a.subtype = ?")
             params.append(subtype.strip().upper())
-        if status:
+        if status and not include_archived:
             clauses.append("a.status = ?")
             params.append(status.strip().upper())
+        elif not include_archived and status is not None:
+            clauses.append("a.status != 'ARCHIVED'")
+        if favorite_only:
+            clauses.append("a.is_favorite = 1")
+        if collection_id:
+            clauses.append(
+                "EXISTS (SELECT 1 FROM collection_items ci JOIN collections c ON c.collection_uuid = ci.collection_uuid WHERE ci.asset_uuid = a.asset_uuid AND (c.collection_id = ? OR LOWER(c.name) = LOWER(?)))"
+            )
+            params.extend([collection_id.strip().upper(), collection_id.strip()])
         if query:
             # Tokenize safely for FTS5 prefix matching without syntax injection.
             tokens = [re.sub(r"[^A-Za-z0-9_-]", "", t) for t in query.strip().split()]
@@ -770,14 +811,15 @@ class AssetLibrary:
             if tokens:
                 fts_expr = " AND ".join(f'"{t}"*' for t in tokens)
                 clauses.append(
-                    "a.asset_id IN (SELECT asset_id FROM assets_fts WHERE assets_fts MATCH ?)"
+                    "(a.asset_id IN (SELECT asset_id FROM assets_fts WHERE assets_fts MATCH ?) OR UPPER(COALESCE(a.public_ast_id, '')) LIKE ?)"
                 )
-                params.append(fts_expr)
+                params.extend([fts_expr, f"%{query.strip().upper()}%"])
         if project:
             clauses.append(
-                "EXISTS (SELECT 1 FROM project_usages pu WHERE pu.asset_uuid = a.asset_uuid AND LOWER(pu.project_name) = LOWER(?))"
+                "(EXISTS (SELECT 1 FROM project_usages pu WHERE pu.asset_uuid = a.asset_uuid AND LOWER(pu.project_name) = LOWER(?)) "
+                "OR EXISTS (SELECT 1 FROM project_assets pa JOIN projects p ON p.project_uuid = pa.project_uuid WHERE pa.asset_uuid = a.asset_uuid AND (LOWER(p.name) = LOWER(?) OR p.project_id = ?)))"
             )
-            params.append(project.strip())
+            params.extend([project.strip(), project.strip(), project.strip().upper()])
         if version:
             clauses.append(
                 "EXISTS (SELECT 1 FROM asset_versions av WHERE av.asset_uuid = a.asset_uuid AND av.version_tag = ?)"
@@ -790,7 +832,7 @@ class AssetLibrary:
             params.append(lifecycle_state.value)
 
         where_sql = f"WHERE {' AND '.join(clauses)}" if clauses else ""
-        sql = f"SELECT a.* FROM assets a {where_sql} ORDER BY a.updated_at DESC, a.asset_id ASC LIMIT ?"
+        sql = f"SELECT a.* FROM assets a {where_sql} ORDER BY a.is_favorite DESC, a.updated_at DESC, a.asset_id ASC LIMIT ?"
         params.append(limit)
 
         conn = self.db.connect()
@@ -803,9 +845,10 @@ class AssetLibrary:
     def get_asset(self, asset_id: str) -> AssetRecord:
         conn = self.db.connect()
         try:
+            key = asset_id.strip().upper()
             row = conn.execute(
-                "SELECT * FROM assets WHERE asset_id = ?",
-                (asset_id.strip().upper(),),
+                "SELECT * FROM assets WHERE asset_id = ? OR public_ast_id = ?",
+                (key, key),
             ).fetchone()
             if row is None:
                 raise AssetNotFoundError(f"Asset not found: {asset_id}")
@@ -936,9 +979,11 @@ class AssetLibrary:
 
     @staticmethod
     def _row_to_asset(row: Any) -> AssetRecord:
+        keys = row.keys()
         return AssetRecord(
             asset_uuid=row["asset_uuid"],
             asset_id=row["asset_id"],
+            public_ast_id=row["public_ast_id"] if "public_ast_id" in keys else None,
             category=row["category"],
             subtype=row["subtype"],
             name=row["name"],
@@ -947,7 +992,9 @@ class AssetLibrary:
             approved_version=row["approved_version"],
             derived_from_uuid=row["derived_from_uuid"],
             derived_from_ver=row["derived_from_ver"],
+            is_favorite=bool(row["is_favorite"]) if "is_favorite" in keys else False,
             status=row["status"],
+            archived_at=row["archived_at"] if "archived_at" in keys else None,
             created_at=row["created_at"],
             updated_at=row["updated_at"],
         )
@@ -1214,6 +1261,9 @@ class AssetLibrary:
                 conn.execute("DELETE FROM asset_files WHERE version_id = ?", (vid,))
 
             conn.execute("DELETE FROM project_usages WHERE asset_uuid = ?", (asset.asset_uuid,))
+            conn.execute("DELETE FROM project_assets WHERE asset_uuid = ?", (asset.asset_uuid,))
+            conn.execute("DELETE FROM collection_items WHERE asset_uuid = ?", (asset.asset_uuid,))
+            conn.execute("DELETE FROM export_packages WHERE asset_uuid = ?", (asset.asset_uuid,))
             conn.execute("DELETE FROM jobs WHERE asset_uuid = ?", (asset.asset_uuid,))
             conn.execute("DELETE FROM asset_events WHERE asset_uuid = ?", (asset.asset_uuid,))
             conn.execute("DELETE FROM asset_tags WHERE asset_uuid = ?", (asset.asset_uuid,))
@@ -1232,3 +1282,271 @@ class AssetLibrary:
             "deleted_versions": len(ver_ids),
             "removed_disk": removed_disk,
         }
+
+    # --- Central Library Add-On Extensions (Favorites, Archive, Projects, Collections, Dedup, Where-Used) ---
+
+    def toggle_favorite(self, asset_id: str, favorite: bool = True) -> AssetRecord:
+        """Mark or unmark an asset as favorite without altering versions."""
+        asset = self.get_asset(asset_id)
+        now = utc_now_iso()
+        with self.db.transaction() as conn:
+            conn.execute(
+                "UPDATE assets SET is_favorite = ?, updated_at = ? WHERE asset_uuid = ?",
+                (1 if favorite else 0, now, asset.asset_uuid),
+            )
+            self._log_event(conn, asset.asset_uuid, None, "FAVORITE_SET", {"is_favorite": favorite}, now)
+        return self.get_asset(asset.asset_id)
+
+    def archive_asset(self, asset_id: str, reason: str = "") -> AssetRecord:
+        """Archive an asset without deleting history, versions, or disk files."""
+        asset = self.get_asset(asset_id)
+        now = utc_now_iso()
+        with self.db.transaction() as conn:
+            conn.execute(
+                "UPDATE assets SET status = 'ARCHIVED', archived_at = ?, updated_at = ? WHERE asset_uuid = ?",
+                (now, now, asset.asset_uuid),
+            )
+            self._log_event(conn, asset.asset_uuid, None, "ARCHIVED", {"reason": reason}, now)
+        self._sync_asset_sidecar(asset.asset_id)
+        return self.get_asset(asset.asset_id)
+
+    def restore_asset(self, asset_id: str, reason: str = "") -> AssetRecord:
+        """Restore an archived asset back to ACTIVE status."""
+        asset = self.get_asset(asset_id)
+        now = utc_now_iso()
+        with self.db.transaction() as conn:
+            conn.execute(
+                "UPDATE assets SET status = 'ACTIVE', archived_at = NULL, updated_at = ? WHERE asset_uuid = ?",
+                (now, asset.asset_uuid),
+            )
+            self._log_event(conn, asset.asset_uuid, None, "RESTORED", {"reason": reason}, now)
+        self._sync_asset_sidecar(asset.asset_id)
+        return self.get_asset(asset.asset_id)
+
+    def ensure_project(
+        self,
+        name: str,
+        target_engine: str = "Unity6_URP",
+        description: str = "",
+    ) -> dict[str, Any]:
+        """Get or create a permanent PRJ-* project record."""
+        clean = name.strip()
+        if not clean:
+            raise ValueError("Project name must not be empty")
+        now = utc_now_iso()
+        with self.db.transaction() as conn:
+            existing = conn.execute("SELECT * FROM projects WHERE LOWER(name) = LOWER(?)", (clean,)).fetchone()
+            if existing is not None:
+                return dict(existing)
+            last = conn.execute(
+                "SELECT project_id FROM projects WHERE project_id LIKE 'PRJ-%' ORDER BY project_id DESC LIMIT 1"
+            ).fetchone()
+            next_seq = 1
+            if last is not None:
+                try:
+                    next_seq = int(str(last["project_id"]).split("-")[-1]) + 1
+                except ValueError:
+                    next_seq = 1
+            project_uuid = str(uuid.uuid4())
+            project_id = f"PRJ-{next_seq:06d}"
+            conn.execute(
+                """
+                INSERT INTO projects (project_uuid, project_id, name, target_engine, description, status, created_at)
+                VALUES (?, ?, ?, ?, ?, 'ACTIVE', ?)
+                """,
+                (project_uuid, project_id, clean, target_engine, description.strip(), now),
+            )
+            row = conn.execute("SELECT * FROM projects WHERE project_uuid = ?", (project_uuid,)).fetchone()
+            return dict(row)
+
+    def list_projects(self) -> list[dict[str, Any]]:
+        conn = self.db.connect()
+        try:
+            rows = conn.execute(
+                """
+                SELECT p.*, COUNT(pa.asset_uuid) AS asset_count
+                FROM projects p
+                LEFT JOIN project_assets pa ON pa.project_uuid = p.project_uuid
+                GROUP BY p.project_uuid
+                ORDER BY p.project_id ASC
+                """
+            ).fetchall()
+            return [dict(r) for r in rows]
+        finally:
+            conn.close()
+
+    def where_used(self, asset_id: str) -> dict[str, Any]:
+        """Return every project, collection, export, and historical usage referencing an asset."""
+        asset = self.get_asset(asset_id)
+        conn = self.db.connect()
+        try:
+            projs = [
+                dict(r)
+                for r in conn.execute(
+                    """
+                    SELECT p.project_id, p.name, p.target_engine, pa.version_tag, pa.notes, pa.linked_at
+                    FROM project_assets pa
+                    JOIN projects p ON p.project_uuid = pa.project_uuid
+                    WHERE pa.asset_uuid = ?
+                    ORDER BY pa.linked_at DESC
+                    """,
+                    (asset.asset_uuid,),
+                ).fetchall()
+            ]
+            cols = [
+                dict(r)
+                for r in conn.execute(
+                    """
+                    SELECT c.collection_id, c.name, ci.added_at
+                    FROM collection_items ci
+                    JOIN collections c ON c.collection_uuid = ci.collection_uuid
+                    WHERE ci.asset_uuid = ?
+                    ORDER BY c.collection_id ASC
+                    """,
+                    (asset.asset_uuid,),
+                ).fetchall()
+            ]
+            exps = [
+                dict(r)
+                for r in conn.execute(
+                    """
+                    SELECT export_id, version_tag, project_name, export_target, dest_path, created_at
+                    FROM export_packages
+                    WHERE asset_uuid = ?
+                    ORDER BY created_at DESC
+                    """,
+                    (asset.asset_uuid,),
+                ).fetchall()
+            ]
+            legacy = [
+                dict(r)
+                for r in conn.execute(
+                    """
+                    SELECT version_tag, project_name, target_path, exported_at, notes
+                    FROM project_usages
+                    WHERE asset_uuid = ?
+                    ORDER BY exported_at DESC
+                    """,
+                    (asset.asset_uuid,),
+                ).fetchall()
+            ]
+            return {
+                "asset_id": asset.asset_id,
+                "public_ast_id": asset.public_ast_id,
+                "projects": projs,
+                "collections": cols,
+                "exports": exps,
+                "legacy_usages": legacy,
+            }
+        finally:
+            conn.close()
+
+    def create_collection(self, name: str, description: str = "") -> dict[str, Any]:
+        clean = name.strip()
+        if not clean:
+            raise ValueError("Collection name must not be empty")
+        now = utc_now_iso()
+        with self.db.transaction() as conn:
+            existing = conn.execute("SELECT * FROM collections WHERE LOWER(name) = LOWER(?)", (clean,)).fetchone()
+            if existing is not None:
+                return dict(existing)
+            last = conn.execute(
+                "SELECT collection_id FROM collections WHERE collection_id LIKE 'COL-%' ORDER BY collection_id DESC LIMIT 1"
+            ).fetchone()
+            next_seq = 1
+            if last is not None:
+                try:
+                    next_seq = int(str(last["collection_id"]).split("-")[-1]) + 1
+                except ValueError:
+                    next_seq = 1
+            collection_uuid = str(uuid.uuid4())
+            collection_id = f"COL-{next_seq:06d}"
+            conn.execute(
+                "INSERT INTO collections (collection_uuid, collection_id, name, description, created_at) VALUES (?, ?, ?, ?, ?)",
+                (collection_uuid, collection_id, clean, description.strip(), now),
+            )
+            return dict(conn.execute("SELECT * FROM collections WHERE collection_uuid = ?", (collection_uuid,)).fetchone())
+
+    def add_to_collection(self, collection_id_or_name: str, asset_id: str) -> dict[str, Any]:
+        asset = self.get_asset(asset_id)
+        key = collection_id_or_name.strip()
+        now = utc_now_iso()
+        with self.db.transaction() as conn:
+            col = conn.execute(
+                "SELECT * FROM collections WHERE collection_id = ? OR LOWER(name) = LOWER(?)",
+                (key.upper(), key),
+            ).fetchone()
+            if col is None:
+                raise Studio3DError(f"Collection not found: {collection_id_or_name}")
+            conn.execute(
+                "INSERT OR IGNORE INTO collection_items (collection_uuid, asset_uuid, added_at) VALUES (?, ?, ?)",
+                (col["collection_uuid"], asset.asset_uuid, now),
+            )
+            return {"collection_id": col["collection_id"], "asset_id": asset.asset_id}
+
+    def list_collections(self) -> list[dict[str, Any]]:
+        conn = self.db.connect()
+        try:
+            rows = conn.execute(
+                """
+                SELECT c.*, COUNT(ci.asset_uuid) AS item_count
+                FROM collections c
+                LEFT JOIN collection_items ci ON ci.collection_uuid = c.collection_uuid
+                GROUP BY c.collection_uuid
+                ORDER BY c.collection_id ASC
+                """
+            ).fetchall()
+            return [dict(r) for r in rows]
+        finally:
+            conn.close()
+
+    def record_export_package(
+        self,
+        asset_id: str,
+        version_tag: str,
+        project_name: str,
+        export_target: str,
+        dest_path: str,
+    ) -> dict[str, Any]:
+        asset = self.get_asset(asset_id)
+        now = utc_now_iso()
+        with self.db.transaction() as conn:
+            last = conn.execute(
+                "SELECT export_id FROM export_packages WHERE export_id LIKE 'EXP-%' ORDER BY export_id DESC LIMIT 1"
+            ).fetchone()
+            next_seq = 1
+            if last is not None:
+                try:
+                    next_seq = int(str(last["export_id"]).split("-")[-1]) + 1
+                except ValueError:
+                    next_seq = 1
+            export_uuid = str(uuid.uuid4())
+            export_id = f"EXP-{next_seq:06d}"
+            conn.execute(
+                """
+                INSERT INTO export_packages (export_uuid, export_id, asset_uuid, version_tag, project_name, export_target, dest_path, created_at)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+                """,
+                (export_uuid, export_id, asset.asset_uuid, version_tag, project_name, export_target, dest_path, now),
+            )
+            return dict(conn.execute("SELECT * FROM export_packages WHERE export_uuid = ?", (export_uuid,)).fetchone())
+
+    def find_duplicates_by_sha256(self, sha256: str) -> list[dict[str, Any]]:
+        """Detect existing vault assets/versions containing an identical physical file SHA-256."""
+        clean = sha256.strip().lower()
+        conn = self.db.connect()
+        try:
+            rows = conn.execute(
+                """
+                SELECT a.asset_id, a.public_ast_id, a.name, av.version_tag, af.role, af.rel_path, af.size_bytes, af.sha256
+                FROM asset_files af
+                JOIN asset_versions av ON av.version_id = af.version_id
+                JOIN assets a ON a.asset_uuid = av.asset_uuid
+                WHERE af.sha256 = ?
+                ORDER BY a.created_at ASC
+                """,
+                (clean,),
+            ).fetchall()
+            return [dict(r) for r in rows]
+        finally:
+            conn.close()

@@ -181,3 +181,19 @@ Observed Result: **`22 passed in 84.61s`** (9 Phase 2 + 5 Phase 3 + 3 Phase 4 + 
   - `.\.venv\Scripts\python.exe -m pytest tests/test_dashboard.py tests/test_static_catalog.py -v` (loopback allowed): **`3 passed in 41.99s`** (`0 failed, 0 skipped`), including `/api/ai/hf-token` and dashboard control wiring checks. *(Existing `tests/test_expansion_and_reliability.py` and `tests/test_unity_integration.py` were not re-run in this pass.)*
 - **Live Verification (`v3_raw.obj` Quadriflow Test):**
   - Direct Blender 5.3 `Quadriflow` test on `v3_raw.obj` completed with `QF_DIRECT_OK: 3456`.
+
+---
+
+## 16. Unified v3 Control Center, Engine/Quota Timers, Central Vault & 4-Hub UI Verification (`2026-12-08`)
+
+- **Post-Edit Automated Suites (`38` passed total across 8 of 9 test files):**
+  - `node --check src/studio3d/web/static/app.js`: **`JS_SYNTAX_OK`**.
+  - `.\.venv\Scripts\python.exe -m pytest tests/test_control_center_and_library_v3.py -k "not test_v3_api_routes" -v`: **`3 passed, 1 deselected in 5.27s`** (`0 failed, 0 skipped`).
+  - `.\.venv\Scripts\python.exe -m pytest tests/test_foundation.py tests/test_asset_library.py tests/test_generation_router.py -v`: **`25 passed in 64.74s`** (`0 failed, 0 skipped`).
+  - `.\.venv\Scripts\python.exe -m pytest tests/test_dashboard.py tests/test_static_catalog.py tests/test_control_center_and_library_v3.py -k "test_dashboard or test_export_static_catalog or test_v3_api_routes" -v` (`BypassSandbox: true` for FastAPI `TestClient`): **`4 passed, 3 deselected in 30.19s`** (`0 failed, 0 skipped`).
+  - `.\.venv\Scripts\python.exe -m pytest tests/test_blender_engine.py tests/test_motorcycle_e2e.py tests/test_unity_integration.py -v`: **`6 passed in 94.68s`** (`0 failed, 0 skipped`).
+  - *(Scope disclosure: `tests/test_expansion_and_reliability.py` passed `13/13` during Phase 0 baseline `task-1657` prior to `v2` DB migration and was not re-run individually after the UI refactor.)*
+- **Live Vault Migration & Dashboard Endpoint Verification (`http://127.0.0.1:8765`):**
+  - Created verified safety backup `D:\3DAssetVault\backups\20261208_141704_916327_pre_v3_g2_g3` (`verified: true`).
+  - Upgraded Vault DB cleanly to `schema_version: 2` (`studio3d init`), followed by `studio3d vault audit`: **`healthy: true`, `db_integrity_ok: true`, `versions_checked: 13`, `files_verified: 244`**.
+  - Probed live `/` + `/api/engines/overview` + `POST /api/control-center/verify {"scope":"quick"}` + `/api/control-center/overview`: **`UI_OK=True ENGINES=7 PLANS=4 CC_TOTAL=105 CC_IMPL_PCT=40.0 CC_VER_PCT=33.3 VERIFIED_N=35`**.

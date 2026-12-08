@@ -61,6 +61,14 @@ STATIC_CATALOG_HTML = r"""<!DOCTYPE html>
     </aside>
   </main>
 
+  <script type="importmap">
+  {
+    "imports": {
+      "three": "https://unpkg.com/three@0.170.0/build/three.module.js",
+      "three/addons/": "https://unpkg.com/three@0.170.0/examples/jsm/"
+    }
+  }
+  </script>
   <script type="module" src="./catalog.js"></script>
 </body>
 </html>
@@ -240,9 +248,9 @@ async function mount3D(box, glbRel) {
   const note = box.querySelector(".viewer-note");
   if (!glbRel) { note.textContent = "No GLB exported for this asset."; return; }
   try {
-    const THREE = await import("https://unpkg.com/three@0.170.0/build/three.module.js");
-    const { OrbitControls } = await import("https://unpkg.com/three@0.170.0/examples/jsm/controls/OrbitControls.js");
-    const { GLTFLoader } = await import("https://unpkg.com/three@0.170.0/examples/jsm/loaders/GLTFLoader.js");
+    const THREE = await import("three");
+    const { OrbitControls } = await import("three/addons/controls/OrbitControls.js");
+    const { GLTFLoader } = await import("three/addons/loaders/GLTFLoader.js");
     const w = box.clientWidth || 440, h = box.clientHeight || 270;
     const scene = new THREE.Scene();
     scene.background = new THREE.Color(0x0a0e16);

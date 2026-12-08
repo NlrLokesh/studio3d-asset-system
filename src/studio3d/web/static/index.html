@@ -4,7 +4,7 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>Studio3D — Unified 3D Factory &amp; Asset Studio</title>
-  <link rel="stylesheet" href="/static/styles.css" />
+  <link rel="stylesheet" href="/static/styles.css?v=0.9.6" />
 </head>
 <body>
   <div class="shell">
@@ -382,6 +382,14 @@
     </main>
   </div>
 
-  <script type="module" src="/static/app.js"></script>
+  <script type="importmap">
+  {
+    "imports": {
+      "three": "https://unpkg.com/three@0.170.0/build/three.module.js",
+      "three/addons/": "https://unpkg.com/three@0.170.0/examples/jsm/"
+    }
+  }
+  </script>
+  <script type="module" src="/static/app.js?v=0.9.6"></script>
 </body>
 </html>

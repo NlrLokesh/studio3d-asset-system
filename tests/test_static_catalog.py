@@ -35,6 +35,7 @@ def test_export_static_catalog_sanitizes_paths_and_serves_website(tmp_path: Path
     exported = export_static_catalog(pipeline.library, docs_out)
     assert exported["asset_count"] == 1
     assert (docs_out / "index.html").is_file()
+    assert 'type="importmap"' in (docs_out / "index.html").read_text(encoding="utf-8")
     assert (docs_out / "styles.css").is_file()
     assert (docs_out / "catalog.js").is_file()
     assert (docs_out / ".nojekyll").is_file()

@@ -349,9 +349,9 @@ async function init3DViewer(container, glbUrl, toolbarEl = null) {
     return;
   }
   try {
-    const THREE = await import("https://unpkg.com/three@0.170.0/build/three.module.js");
-    const { OrbitControls } = await import("https://unpkg.com/three@0.170.0/examples/jsm/controls/OrbitControls.js");
-    const { GLTFLoader } = await import("https://unpkg.com/three@0.170.0/examples/jsm/loaders/GLTFLoader.js");
+    const THREE = await import("three");
+    const { OrbitControls } = await import("three/addons/controls/OrbitControls.js");
+    const { GLTFLoader } = await import("three/addons/loaders/GLTFLoader.js");
 
     const w = container.clientWidth || 560;
     const h = container.clientHeight || 350;
@@ -404,6 +404,8 @@ async function init3DViewer(container, glbUrl, toolbarEl = null) {
       controls.target.set(0, size.y * 0.45, 0);
       controls.update();
       statusEl.textContent = "Interactive 3D Stage (drag to orbit, scroll to zoom)";
+    }, undefined, (err) => {
+      statusEl.textContent = `3D mesh load error (${err?.message || "check GLB URL"}) — turnaround previews shown below.`;
     });
 
     if (toolbarEl) {
@@ -458,8 +460,8 @@ async function init3DViewer(container, glbUrl, toolbarEl = null) {
       renderer.render(scene, camera);
     }
     animate();
-  } catch {
-    statusEl.textContent = "Offline mode (Three.js CDN unreachable) — Blender turnaround previews shown below.";
+  } catch (err) {
+    statusEl.textContent = `3D viewer fallback (${err?.message || "Three.js CDN unreachable"}) — Blender turnaround previews shown below.`;
   }
 }
 

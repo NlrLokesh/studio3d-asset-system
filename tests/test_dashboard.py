@@ -36,6 +36,8 @@ def test_dashboard_all_20_controls_wired_to_real_operations(tmp_path: Path) -> N
     r_idx = client.get("/")
     assert r_idx.status_code == 200
     assert "Studio3D" in r_idx.text
+    assert 'type="importmap"' in r_idx.text
+    assert "three/addons/" in r_idx.text
     assert client.get("/static/app.js").status_code == 200
     assert client.get("/static/styles.css").status_code == 200
 

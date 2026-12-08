@@ -131,12 +131,17 @@ class ExternalImportBackend(GenerationBackend):
         staging_dir.mkdir(parents=True, exist_ok=True)
         copied = staging_dir / f"external_raw{src.suffix.lower()}"
         shutil.copy2(src, copied)
+        proj_path: Optional[Path] = None
+        if request.reference_images:
+            prep = prepare_reference_image(request.reference_images[0], staging_dir / "prep")
+            proj_path = prep.texproj_path
 
         return BackendResult(
             backend_name=self.name,
             is_cloud=False,
             blender_mode="import",
             input_model_path=copied,
+            projection_image_path=proj_path,
             ai_model_name=request.external_model_source or "ExternalWebSpace",
             ai_model_version=None,
             source_license=request.external_model_license,
@@ -325,12 +330,12 @@ class HuggingFaceZeroGPUBackend(GenerationBackend):
         """Invoke frogleo/Image-to-3D (free Hunyuan3D-2 shape endpoint without ZeroGPU quota limits)."""
         return client.predict(
             image=self._wrap_file(img_path),
-            steps=8,
+            steps=12,
             guidance_scale=5.5,
             seed=1234,
-            octree_resolution=256,
+            octree_resolution=320,
             num_chunks=8000,
-            target_face_num=10000,
+            target_face_num=16000,
             randomize_seed=True,
             api_name="/gen_shape",
         )

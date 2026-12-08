@@ -152,6 +152,19 @@ def decimate_to_budget(mesh_objs: list[bpy.types.Object], max_tris: int) -> int:
     return current
 
 
+def apply_smooth_shading(mesh_objs: list[bpy.types.Object], angle_deg: float = 45.0) -> None:
+    """Smooth curved triangles cleanly while keeping sharp creases crisp."""
+    for obj in mesh_objs:
+        if obj.type != "MESH" or not obj.data.polygons:
+            continue
+        _select_only([obj])
+        try:
+            bpy.ops.object.shade_smooth_by_angle(angle=math.radians(angle_deg))
+        except RuntimeError:
+            obj.data.polygons.foreach_set("use_smooth", [True] * len(obj.data.polygons))
+            obj.data.update()
+
+
 def unwrap_uvs(
     mesh_objs: list[bpy.types.Object],
     island_margin: float = 0.02,

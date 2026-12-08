@@ -78,6 +78,7 @@ def run_pipeline(spec: dict[str, Any]) -> dict[str, Any]:
 
     lod0_tris = common.decimate_to_budget(mesh_objs, lod0_max)
     if mode == "import":
+        common.apply_smooth_shading(mesh_objs, angle_deg=45.0)
         common.ensure_import_material(mesh_objs, spec.get("projection_image_path"))
     uv_ok = common.unwrap_uvs(mesh_objs, overwrite_existing=(mode != "import"))
 

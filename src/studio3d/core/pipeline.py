@@ -140,6 +140,8 @@ class ProductionPipeline:
                 files_to_commit.append({"role": "collider", "src_path": col_path})
             for tex_path in b_files.get("textures", {}).values():
                 files_to_commit.append({"role": "texture", "src_path": tex_path})
+            if b_files.get("rig") and Path(b_files["rig"]).is_file():
+                files_to_commit.append({"role": "rig", "src_path": b_files["rig"]})
             for prev_path in b_files.get("previews", []):
                 files_to_commit.append({"role": "preview", "src_path": prev_path})
 
@@ -161,11 +163,20 @@ class ProductionPipeline:
                 texture_info_json={
                     "resolution": bake_resolution,
                     "maps": sorted(b_files.get("textures", {}).keys()),
+                    "materials": blender_report.get("material_details", []),
+                    "mesh_health": blender_report.get("mesh_health"),
+                    "rig": blender_report.get("rig"),
                 },
                 change_notes=change_notes or f"Generated via {gen_res.backend_name}",
                 files=files_to_commit,
                 initial_state=LifecycleState.QA_PENDING,
             )
+            if blender_report.get("material_details"):
+                self.library.record_materials(
+                    asset.asset_id,
+                    version.version_tag,
+                    blender_report["material_details"],
+                )
 
             report_id = self.library.record_qa_report(
                 asset_id=asset.asset_id,

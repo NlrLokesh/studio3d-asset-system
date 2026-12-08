@@ -186,5 +186,24 @@ def validate_blender_output(report: dict[str, Any], config: StudioConfig) -> tup
         "details": tex_details,
     }
 
+    # 8. Mesh repair & rigging telemetry (when present in report)
+    mesh_health = report.get("mesh_health")
+    if isinstance(mesh_health, dict):
+        checks["mesh_geometry_repair"] = {
+            "pass": bool(mesh_health.get("repair_applied", False))
+            and bool(mesh_health.get("normals_recalculated", False)),
+            **mesh_health,
+        }
+    rig_info = report.get("rig")
+    if isinstance(rig_info, dict) and rig_info.get("rigged"):
+        rig_path = Path(rig_info["rigged_glb"]) if rig_info.get("rigged_glb") else None
+        checks["rig_validation"] = {
+            "pass": bool(rig_path and rig_path.is_file() and rig_path.stat().st_size > 0)
+            and int(rig_info.get("bone_count", 0)) > 0
+            and len(rig_info.get("actions", [])) >= 1,
+            "bone_count": rig_info.get("bone_count"),
+            "actions": rig_info.get("actions"),
+        }
+
     overall_pass = all(c["pass"] for c in checks.values())
     return overall_pass, checks

@@ -200,3 +200,13 @@ def test_v3_api_routes_and_clean_ui_markers(tmp_path: Path) -> None:
     buf.seek(0)
     dup = client.post("/api/assets/check-duplicate", files=[("file", ("sample.png", buf.getvalue(), "image/png"))]).json()
     assert dup["duplicate_found"] is False and len(dup["sha256"]) == 64
+
+    # Security hardening: reject untrusted script / .blend uploads on /api/generate/produce
+    bad = client.post(
+        "/api/generate/produce",
+        data={"category": "PROP", "subtype": "CHAIR", "name": "Bad Upload"},
+        files=[("external_model", ("evil.blend", b"BLENDER_FAKE_SCRIPT", "application/octet-stream"))],
+    )
+    assert bad.status_code == 400
+    assert client.get("/api/materials").status_code == 200
+    assert client.get("/api/engines/benchmarks").status_code == 200

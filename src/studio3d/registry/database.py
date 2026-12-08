@@ -160,6 +160,18 @@ CREATE TABLE IF NOT EXISTS export_packages (
     created_at          TEXT NOT NULL
 );
 
+CREATE TABLE IF NOT EXISTS materials (
+    material_uuid       TEXT PRIMARY KEY,
+    material_id         TEXT NOT NULL UNIQUE,
+    asset_uuid          TEXT NOT NULL REFERENCES assets(asset_uuid) ON DELETE CASCADE,
+    version_tag         TEXT NOT NULL,
+    name                TEXT NOT NULL,
+    base_color_json     TEXT NOT NULL,
+    metallic            REAL NOT NULL DEFAULT 0.0,
+    roughness           REAL NOT NULL DEFAULT 0.5,
+    created_at          TEXT NOT NULL
+);
+
 CREATE TABLE IF NOT EXISTS ai_engines (
     engine_id           TEXT PRIMARY KEY,
     display_name        TEXT NOT NULL,

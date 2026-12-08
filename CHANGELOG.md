@@ -208,3 +208,15 @@ All notable project milestones, architectural decisions, and phase completions a
 - Implemented `EngineRegistryService` (`src/studio3d/generation/engine_advisor.py`) with best-engine category recommendations, official external ultra-output source links, and live quota/reset countdown timers + subscription plan management.
 - Implemented `ControlCenterService` (`src/studio3d/control_center/`) seeding all `105` milestones across Phases 1–8 and Gates `G0`–`G8` with real automated capability/vault/pytest verifiers, automatic regression reopening, task discovery, and Founder Gate locking.
 - Redesigned dashboard (`src/studio3d/web/app.py` + `src/studio3d/web/static/{styles.css, index.html, app.js}`) into the uncluttered **4-Hub + System Drawer UI**: `1. Studio Workspace`, `2. Asset Vault`, `3. Engines & Plans` (with live ticking countdown timers), `4. Project Control Center` (14 interactive modules + task evidence modal + Gate controls), and `System, Unity & Ops`.
+
+---
+
+## [1.1.0] - 2026-12-08 — Phase 2 Pro 3D Production: Mesh Repair, Rigging/Animation, PBR Inspector, Benchmarks & Hardening
+
+### Added
+- **Automated Mesh Inspection & Repair (`src/studio3d/blender_engine/scripts/common.py`):** Added `inspect_and_repair_meshes` (duplicate weld, loose vertex removal, degenerate face dissolve, boundary hole fill, outward normal recalc) reporting structured `mesh_health` telemetry to QA reports (`qa/validators.py`).
+- **Procedural Armature Rigging & Cyclic Animation (`src/studio3d/blender_engine/scripts/rigging.py`):** Implemented proportional `Humanoid_Rig` (`CHAR`) and `Quadruped_Rig` (`ANIM`) skeleton generation, nearest-bone vertex weights, 24-frame `Idle_Cycle` animation keyframes, and `rigs/<asset>_rigged.glb` export persisted under Vault `rigs/` (`role="rig"`).
+- **Material Catalog (`MAT-*`), PBR Channel Inspector UI & Provider Benchmarks:** Added `materials` table + `/api/materials` endpoint (`asset_library.py`), collapsible **PBR Texture Maps & UV Channel Inspector** (`#pbr-inspector-grid`) and rigged GLB download in Asset Vault (`app.js`), and live **Provider Quality & QA Benchmarks** (`EngineRegistryService.get_provider_benchmarks` + `/api/engines/benchmarks`).
+
+### Security
+- Hardened `BlenderRunner` subprocess invocation (`--disable-autoexec` alongside `--factory-startup`) and added strict upload extension allowlist + basename sanitization (`_safe_upload_name`) in `src/studio3d/web/app.py` rejecting `.blend` / script uploads cleanly (`400 Bad Request`).

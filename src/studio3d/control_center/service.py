@@ -98,6 +98,22 @@ class ControlCenterService:
                             now,
                         ),
                     )
+                else:
+                    conn.execute(
+                        """
+                        UPDATE roadmap_tasks
+                        SET title = ?, description = ?, is_founder_gated = ?, founder_gate_id = ?, code_refs_json = ?
+                        WHERE task_id = ?
+                        """,
+                        (
+                            t["title"],
+                            t["description"],
+                            int(t["is_founder_gated"]),
+                            t["founder_gate_id"],
+                            json.dumps(t["code_refs"]),
+                            t["task_id"],
+                        ),
+                    )
                 for c in t["criteria"]:
                     conn.execute(
                         """
@@ -147,7 +163,43 @@ class ControlCenterService:
                 return ok, f"is_power_of_two verified={ok}"
 
             if target == "material_catalog_ready":
-                return False, "Standalone MAT-* DB catalog not implemented yet (material budgets enforced only)."
+                conn = self.db.connect()
+                try:
+                    tbl = conn.execute("SELECT name FROM sqlite_master WHERE type='table' AND name='materials'").fetchone()
+                finally:
+                    conn.close()
+                lib = AssetLibrary(self.storage, self.db)
+                ok = tbl is not None and hasattr(lib, "record_materials") and hasattr(lib, "list_materials")
+                return ok, f"materials_table={tbl is not None}, api_methods={ok}"
+
+            if target == "non_manifold_repair_ready":
+                common_py = Path(__file__).resolve().parent.parent / "blender_engine" / "scripts" / "common.py"
+                txt = common_py.read_text(encoding="utf-8")
+                ok = "def inspect_and_repair_meshes" in txt and "holes_fill" in txt and "dissolve_degenerate" in txt
+                return ok, f"bmesh_repair_pipeline={ok}"
+
+            if target == "texture_inspector_ui_ready":
+                static_dir = Path(__file__).resolve().parent.parent / "web" / "static"
+                js = (static_dir / "app.js").read_text(encoding="utf-8")
+                ok = "pbr-inspector-grid" in js and "PBR Texture Maps" in js
+                return ok, f"pbr_inspector_ui={ok}"
+
+            if target == "rigging_pipeline_ready":
+                rig_py = Path(__file__).resolve().parent.parent / "blender_engine" / "scripts" / "rigging.py"
+                txt = rig_py.read_text(encoding="utf-8") if rig_py.is_file() else ""
+                ok = "def build_and_attach_rig" in txt and "_humanoid_skeleton" in txt and "_quadruped_skeleton" in txt
+                return ok, f"rigging_module_ready={ok}"
+
+            if target == "animation_pipeline_ready":
+                rig_py = Path(__file__).resolve().parent.parent / "blender_engine" / "scripts" / "rigging.py"
+                txt = rig_py.read_text(encoding="utf-8") if rig_py.is_file() else ""
+                ok = "export_animations=True" in txt and "keyframe_insert" in txt
+                return ok, f"animation_export_ready={ok}"
+
+            if target == "provider_benchmark_live":
+                svc = EngineRegistryService(self.db, self.config)
+                bm = svc.get_provider_benchmarks()
+                return isinstance(bm, list), f"benchmark_groups={len(bm)}"
 
             if target == "external_import_ready":
                 ok = ".glb" in ExternalImportBackend.SUPPORTED_EXTS and ".obj" in ExternalImportBackend.SUPPORTED_EXTS

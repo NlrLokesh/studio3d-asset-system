@@ -526,8 +526,13 @@ window.loadAssetDetail = async function (assetId, version = null) {
 
   const a = d.asset, v = d.version, wu = d.where_used || {};
   const glbFile = d.files.find((f) => f.role === "glb");
+  const rigFile = d.files.find((f) => f.role === "rig");
+  const textures = d.files.filter((f) => f.role === "texture");
   const glbUrl = glbFile ? `/api/assets/${encodeURIComponent(a.asset_id)}/versions/${encodeURIComponent(v.version_tag)}/file?rel_path=${encodeURIComponent(glbFile.rel_path)}` : null;
+  const rigUrl = rigFile ? `/api/assets/${encodeURIComponent(a.asset_id)}/versions/${encodeURIComponent(v.version_tag)}/file?rel_path=${encodeURIComponent(rigFile.rel_path)}` : null;
   const previews = d.files.filter((f) => f.role === "preview");
+  const meshHealth = v.texture_info_json?.mesh_health || {};
+  const rigMeta = v.texture_info_json?.rig || {};
 
   body.innerHTML = `
     <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:8px;flex-wrap:wrap;gap:6px">
@@ -548,7 +553,23 @@ window.loadAssetDetail = async function (assetId, version = null) {
       <div class="kv-row"><span class="kv-k">License &amp; Provenance</span><span>${esc(v.source_license)} (Commercial: ${v.commercial_ok ? "Yes" : "Verify"}) • ${esc(v.generation_method)}</span></div>
       <div class="kv-row"><span class="kv-k">LOD Polycounts</span><span>LOD0 ${v.polycount_lod0 ?? "-"} | LOD1 ${v.polycount_lod1 ?? "-"} | LOD2 ${v.polycount_lod2 ?? "-"}</span></div>
       <div class="kv-row"><span class="kv-k">Dimensions (m)</span><span>${esc(JSON.stringify(v.dimensions_json || {}))}</span></div>
+      ${meshHealth.repair_applied ? `<div class="kv-row"><span class="kv-k">Mesh Health &amp; Repair</span><span>Non-manifold before/after: ${meshHealth.non_manifold_edges_before ?? 0} &rarr; ${meshHealth.non_manifold_edges_after ?? 0} | Holes filled: ${meshHealth.holes_filled ?? 0}</span></div>` : ""}
+      ${rigMeta.rigged ? `<div class="kv-row"><span class="kv-k">Rig &amp; Animation</span><span>${esc(rigMeta.rig_profile)} (${rigMeta.bone_count} bones) • Actions: ${esc((rigMeta.actions || []).join(", "))}</span></div>` : ""}
     </div>
+
+    <details class="compact-box" style="margin-top:10px" id="pbr-inspector-box">
+      <summary>PBR Texture Maps &amp; UV Channel Inspector (${textures.length} maps)</summary>
+      <div id="pbr-inspector-grid" class="preview-grid" style="margin-top:8px">
+        ${textures.map((t) => {
+          const url = `/api/assets/${encodeURIComponent(a.asset_id)}/versions/${encodeURIComponent(v.version_tag)}/file?rel_path=${encodeURIComponent(t.rel_path)}`;
+          const mapName = t.rel_path.split("/").pop();
+          return `<div style="background:#0d121b;padding:6px;border-radius:6px;border:1px solid var(--border);text-align:center">
+            <a href="${url}" target="_blank"><img src="${url}" alt="${esc(mapName)}" style="aspect-ratio:1/1;object-fit:cover" /></a>
+            <div style="font-size:11px;margin-top:4px">${esc(mapName)}</div>
+          </div>`;
+        }).join("") || `<div class="muted" style="font-size:11px">No baked texture maps recorded.</div>`}
+      </div>
+    </details>
 
     <div class="card" style="margin-top:10px;padding:10px;background:#101621">
       <h3 style="margin-bottom:6px">Where Used &amp; Multi-Project Reuse</h3>
@@ -582,6 +603,7 @@ window.loadAssetDetail = async function (assetId, version = null) {
     <div class="btn-row">
       <button class="btn primary" onclick="exportUnity('${esc(a.asset_id)}','${esc(v.version_tag)}')">Export Unity 6 Package</button>
       ${glbUrl ? `<a class="btn secondary" href="${glbUrl}" download>Download GLB</a>` : ""}
+      ${rigUrl ? `<a class="btn secondary" href="${rigUrl}" download>Download Rigged GLB</a>` : ""}
     </div>
     <div id="asset-export-msg" class="muted" style="margin-top:6px"></div>
     <h3 style="margin-top:14px">Files (SHA-256 Verified)</h3>
@@ -637,7 +659,14 @@ window.exportUnity = async function (assetId, ver) {
 // --- HUB 3: ENGINES, EXTERNAL LINKS, PLANS & LIVE TIMERS ---
 
 window.loadEnginesOverview = async function () {
-  const data = await api("/api/engines/overview");
+  const [data, bench] = await Promise.all([api("/api/engines/overview"), api("/api/engines/benchmarks")]);
+  const benchBox = document.getElementById("engines-benchmark-box");
+  if (benchBox) {
+    const rows = bench.benchmarks || [];
+    benchBox.innerHTML = rows.length ? `<table>
+      <thead><tr><th>Method</th><th>AI Model</th><th>Versions</th><th>Approved</th><th>QA Pass Rate</th><th>Avg LOD0 Tris</th><th>License</th></tr></thead>
+      <tbody>${rows.map((r) => `<tr><td>${esc(r.generation_method)}</td><td>${esc(r.model_name)}</td><td>${r.version_count}</td><td>${r.approved_count}</td><td>${r.qa_pass_rate_pct}%</td><td>${r.avg_lod0_tris ?? "-"}</td><td><code>${esc(r.sample_license)}</code></td></tr>`).join("")}</tbody></table>` : "No vault generations benchmarked yet.";
+  }
   const plansBox = document.getElementById("plans-timer-grid");
   plansBox.innerHTML = (data.plans || []).map((p) => {
     const pct = p.quota_unit === "unlimited" ? 100 : (p.quota_limit > 0 ? Math.min(100, Math.round((p.quota_remaining / p.quota_limit) * 100)) : 0);

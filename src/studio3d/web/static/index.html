@@ -4,7 +4,7 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>Studio3D — Unified AI 3D Platform &amp; Project Control Center</title>
-  <link rel="stylesheet" href="/static/styles.css?v=0.9.7" />
+  <link rel="stylesheet" href="/static/styles.css?v=0.9.8" />
 </head>
 <body>
   <div class="shell">
@@ -268,6 +268,11 @@
           <div class="grid-2" id="engines-directory-grid"></div>
         </div>
 
+        <div class="card" style="margin-bottom:14px">
+          <h3>Provider Quality &amp; QA Benchmarks (Live Vault Telemetry)</h3>
+          <div id="engines-benchmark-box" class="muted">Loading benchmark stats...</div>
+        </div>
+
         <details class="card compact-box">
           <summary>Configure or Update Active Subscription / Quota / Expiry Dates</summary>
           <form id="plan-upsert-form" style="margin-top:12px">
@@ -524,6 +529,6 @@
     }
   }
   </script>
-  <script type="module" src="/static/app.js?v=0.9.7"></script>
+  <script type="module" src="/static/app.js?v=0.9.8"></script>
 </body>
 </html>

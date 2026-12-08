@@ -137,6 +137,21 @@ class GateDecisionBody(BaseModel):
     notes: str = ""
 
 
+ALLOWED_IMAGE_EXTS = {".png", ".jpg", ".jpeg", ".webp"}
+ALLOWED_MODEL_EXTS = {".glb", ".gltf", ".obj", ".fbx"}
+
+
+def _safe_upload_name(raw_name: str, allowed_exts: set[str]) -> str:
+    clean = Path(raw_name).name.replace("..", "_")
+    ext = Path(clean).suffix.lower()
+    if ext not in allowed_exts:
+        raise HTTPException(
+            status_code=400,
+            detail=f"Unsupported upload extension '{ext}'. Allowed: {sorted(allowed_exts)}",
+        )
+    return clean
+
+
 def _dir_size_bytes(path: Path) -> tuple[int, int]:
     if not path.exists():
         return 0, 0
@@ -262,13 +277,15 @@ def create_app(
         for idx, img in enumerate(images):
             if not img.filename:
                 continue
-            dst = temp_dir / f"ref_{idx}_{Path(img.filename).name}"
+            safe_img = _safe_upload_name(img.filename, ALLOWED_IMAGE_EXTS)
+            dst = temp_dir / f"ref_{idx}_{safe_img}"
             dst.write_bytes(await img.read())
             saved_imgs.append(dst)
 
         ext_path: Optional[Path] = None
         if external_model is not None and external_model.filename:
-            ext_path = temp_dir / Path(external_model.filename).name
+            safe_ext = _safe_upload_name(external_model.filename, ALLOWED_MODEL_EXTS)
+            ext_path = temp_dir / safe_ext
             ext_path.write_bytes(await external_model.read())
 
         views = [v.strip() for v in view_angles.split(",") if v.strip()]
@@ -339,13 +356,15 @@ def create_app(
         for idx, img in enumerate(images):
             if not img.filename:
                 continue
-            dst = intake_dir / f"ref_{idx}_{Path(img.filename).name}"
+            safe_img = _safe_upload_name(img.filename, ALLOWED_IMAGE_EXTS)
+            dst = intake_dir / f"ref_{idx}_{safe_img}"
             dst.write_bytes(await img.read())
             saved_imgs.append(dst)
 
         ext_path: Optional[Path] = None
         if external_model is not None and external_model.filename:
-            ext_path = intake_dir / Path(external_model.filename).name
+            safe_ext = _safe_upload_name(external_model.filename, ALLOWED_MODEL_EXTS)
+            ext_path = intake_dir / safe_ext
             ext_path.write_bytes(await external_model.read())
 
         req = AssetRequest(
@@ -836,6 +855,16 @@ def create_app(
         return EngineRegistryService(db, cfg).recommend(
             category=category, subtype=subtype, has_images=has_images, has_multiview=has_multiview
         )
+
+    @app.get("/api/engines/benchmarks")
+    def api_engines_benchmarks() -> dict[str, Any]:
+        cfg, _, db, *_ = _services()
+        return {"benchmarks": EngineRegistryService(db, cfg).get_provider_benchmarks()}
+
+    @app.get("/api/materials")
+    def api_list_materials(limit: int = Query(100, ge=1, le=500)) -> dict[str, Any]:
+        _, _, _, lib, *_ = _services()
+        return {"materials": lib.list_materials(limit=limit)}
 
     @app.post("/api/engines/plans")
     def api_upsert_engine_plan(body: EnginePlanBody) -> dict[str, Any]:

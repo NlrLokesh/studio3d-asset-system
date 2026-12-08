@@ -197,3 +197,17 @@ Observed Result: **`22 passed in 84.61s`** (9 Phase 2 + 5 Phase 3 + 3 Phase 4 + 
   - Created verified safety backup `D:\3DAssetVault\backups\20261208_141704_916327_pre_v3_g2_g3` (`verified: true`).
   - Upgraded Vault DB cleanly to `schema_version: 2` (`studio3d init`), followed by `studio3d vault audit`: **`healthy: true`, `db_integrity_ok: true`, `versions_checked: 13`, `files_verified: 244`**.
   - Probed live `/` + `/api/engines/overview` + `POST /api/control-center/verify {"scope":"quick"}` + `/api/control-center/overview`: **`UI_OK=True ENGINES=7 PLANS=4 CC_TOTAL=105 CC_IMPL_PCT=40.0 CC_VER_PCT=33.3 VERIFIED_N=35`**.
+
+---
+
+## 17. Phase 2 Pro 3D (Repair, Rigging/Animation, MAT Catalog, Benchmarks & Hardening) Verification (`2026-12-08`)
+
+- **Complete Post-Final-Edit Suite (`52 passed, 0 failed, 0 skipped` across ALL 10 test files):**
+  - `node --check src/studio3d/web/static/app.js`: **`JS_SYNTAX_OK`**.
+  - `.\.venv\Scripts\python.exe -m pytest tests/test_control_center_and_library_v3.py -k "not test_v3_api_routes" -v`: **`3 passed, 1 deselected in 5.33s`**.
+  - `.\.venv\Scripts\python.exe -m pytest tests/test_blender_engine.py tests/test_asset_library.py tests/test_foundation.py tests/test_generation_router.py tests/test_motorcycle_e2e.py tests/test_unity_integration.py tests/test_expansion_and_reliability.py -v`: **`45 passed in 320.26s`**, including `test_blender_mesh_repair_rigging_animation_and_materials` and all 12 parameterized category builders (`VEH`, `BLD`, `ENV`, `PROP`, `CHAR`, `ANIM`).
+  - `.\.venv\Scripts\python.exe -m pytest tests/test_dashboard.py tests/test_static_catalog.py tests/test_control_center_and_library_v3.py -k "test_dashboard or test_export_static_catalog or test_v3_api_routes" -v` (`BypassSandbox: true` for FastAPI `TestClient`): **`4 passed, 3 deselected in 30.49s`**, including `.blend` upload rejection (`400`), `/api/materials`, and `/api/engines/benchmarks`.
+- **Live Server & Vault Verification (`http://127.0.0.1:8765`):**
+  - `studio3d init`: `schema_version: 2` (`materials` table added cleanly).
+  - `studio3d vault audit`: **`healthy: true`, `db_integrity_ok: true`, `versions_checked: 13`, `files_verified: 244`**.
+  - Live HTTP probe: **`UI_V098=True BENCH_GROUPS=4 MAT_API_OK=True CC_IMPL_PCT=46.7 CC_VER_PCT=40.0 VERIFIED_N=42 G2=APPROVED G3=APPROVED`**.

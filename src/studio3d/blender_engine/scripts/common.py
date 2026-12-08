@@ -119,17 +119,109 @@ def apply_all_modifiers(obj: bpy.types.Object) -> None:
 
 def clean_mesh(obj: bpy.types.Object, merge_distance: float = 0.0005) -> int:
     """Merge duplicate vertices, remove degenerate faces, recalculate normals; return non-manifold edge count."""
+    return int(inspect_and_repair_mesh(obj, merge_distance=merge_distance)["non_manifold_edges_after"])
+
+
+def inspect_and_repair_mesh(
+    obj: bpy.types.Object,
+    merge_distance: float = 0.0005,
+    fill_holes_max_sides: int = 8,
+) -> dict[str, Any]:
+    """Repair duplicates, loose verts, degenerate faces & small holes; return geometry health metrics."""
     if obj.type != "MESH":
-        return 0
+        return {
+            "non_manifold_edges_before": 0,
+            "non_manifold_edges_after": 0,
+            "loose_verts_removed": 0,
+            "degenerate_dissolved": 0,
+            "holes_filled": 0,
+            "normals_recalculated": False,
+        }
     bm = bmesh.new()
     bm.from_mesh(obj.data)
+    nm_before = sum(1 for edge in bm.edges if not edge.is_manifold)
+
     bmesh.ops.remove_doubles(bm, verts=bm.verts, dist=merge_distance)
+    loose_verts = [v for v in bm.verts if not v.link_edges]
+    loose_removed = len(loose_verts)
+    if loose_verts:
+        bmesh.ops.delete(bm, geom=loose_verts, context="VERTS")
+
+    deg_before = sum(1 for f in bm.faces if f.calc_area() <= 1e-10)
+    if deg_before > 0:
+        bmesh.ops.dissolve_degenerate(bm, edges=bm.edges, dist=1e-6)
+    deg_after = sum(1 for f in bm.faces if f.calc_area() <= 1e-10)
+
+    holes_filled = 0
+    boundary_edges = [e for e in bm.edges if e.is_boundary]
+    if boundary_edges and len(boundary_edges) <= 256:
+        faces_before = len(bm.faces)
+        try:
+            bmesh.ops.holes_fill(bm, edges=boundary_edges, sides=fill_holes_max_sides)
+            holes_filled = max(0, len(bm.faces) - faces_before)
+        except RuntimeError:
+            holes_filled = 0
+
     bmesh.ops.recalc_face_normals(bm, faces=bm.faces)
-    non_manifold = sum(1 for edge in bm.edges if not edge.is_manifold)
+    nm_after = sum(1 for edge in bm.edges if not edge.is_manifold)
     bm.to_mesh(obj.data)
     bm.free()
     obj.data.update()
-    return non_manifold
+    return {
+        "non_manifold_edges_before": nm_before,
+        "non_manifold_edges_after": nm_after,
+        "loose_verts_removed": loose_removed,
+        "degenerate_dissolved": max(0, deg_before - deg_after),
+        "holes_filled": holes_filled,
+        "normals_recalculated": True,
+    }
+
+
+def inspect_and_repair_meshes(mesh_objs: list[bpy.types.Object]) -> dict[str, Any]:
+    """Run mesh inspection & automated repair across all meshes and aggregate health metrics."""
+    agg = {
+        "meshes_checked": 0,
+        "non_manifold_edges_before": 0,
+        "non_manifold_edges_after": 0,
+        "loose_verts_removed": 0,
+        "degenerate_dissolved": 0,
+        "holes_filled": 0,
+        "normals_recalculated": True,
+        "repair_applied": True,
+    }
+    for obj in mesh_objs:
+        rep = inspect_and_repair_mesh(obj)
+        agg["meshes_checked"] += 1
+        agg["non_manifold_edges_before"] += rep["non_manifold_edges_before"]
+        agg["non_manifold_edges_after"] += rep["non_manifold_edges_after"]
+        agg["loose_verts_removed"] += rep["loose_verts_removed"]
+        agg["degenerate_dissolved"] += rep["degenerate_dissolved"]
+        agg["holes_filled"] += rep["holes_filled"]
+    return agg
+
+
+def extract_material_specs(mesh_objs: list[bpy.types.Object]) -> list[dict[str, Any]]:
+    """Extract Principled BSDF parameters across all materials used by meshes."""
+    seen: dict[str, dict[str, Any]] = {}
+    for obj in mesh_objs:
+        for slot in obj.material_slots:
+            mat = slot.material
+            if mat is None or mat.name in seen:
+                continue
+            entry: dict[str, Any] = {
+                "name": mat.name,
+                "base_color": [0.8, 0.8, 0.8, 1.0],
+                "metallic": 0.0,
+                "roughness": 0.5,
+            }
+            if mat.use_nodes and mat.node_tree:
+                bsdf = mat.node_tree.nodes.get("Principled BSDF")
+                if bsdf is not None:
+                    entry["base_color"] = [round(float(c), 3) for c in bsdf.inputs["Base Color"].default_value]
+                    entry["metallic"] = round(float(bsdf.inputs["Metallic"].default_value), 3)
+                    entry["roughness"] = round(float(bsdf.inputs["Roughness"].default_value), 3)
+            seen[mat.name] = entry
+    return [seen[k] for k in sorted(seen.keys())]
 
 
 def quad_remesh_meshes(mesh_objs: list[bpy.types.Object], target_quads: int = 3400) -> bool:
@@ -368,7 +460,7 @@ def export_fbx(objects: list[bpy.types.Object], filepath: str) -> None:
     )
 
 
-def export_glb(objects: list[bpy.types.Object], filepath: str) -> None:
+def export_glb(objects: list[bpy.types.Object], filepath: str, export_animations: bool = True) -> None:
     """Export selected objects to canonical GLB (glTF 2.0)."""
     Path(filepath).parent.mkdir(parents=True, exist_ok=True)
     _select_only(objects)
@@ -378,6 +470,7 @@ def export_glb(objects: list[bpy.types.Object], filepath: str) -> None:
         use_selection=True,
         export_apply=True,
         export_yup=True,
+        export_animations=export_animations,
     )
 
 

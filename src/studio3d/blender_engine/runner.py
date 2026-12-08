@@ -42,6 +42,7 @@ class BlenderRunner:
             str(self.blender_exe),
             "--background",
             "--factory-startup",
+            "--disable-autoexec",
             "--python-exit-code",
             "1",
             "--python",

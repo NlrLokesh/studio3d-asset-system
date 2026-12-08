@@ -451,3 +451,41 @@ class EngineRegistryService:
                 ),
             )
         return self.list_overview()
+
+    def get_provider_benchmarks(self) -> list[dict[str, Any]]:
+        """Aggregate real quality & polycount metrics across asset versions by provider/method."""
+        self.ensure_seeded()
+        conn = self.db.connect()
+        try:
+            rows = conn.execute(
+                """
+                SELECT
+                    generation_method,
+                    COALESCE(ai_model_name, generation_method) AS model_name,
+                    COUNT(*) AS version_count,
+                    SUM(CASE WHEN lifecycle_state = 'APPROVED' THEN 1 ELSE 0 END) AS approved_count,
+                    ROUND(AVG(polycount_lod0), 0) AS avg_lod0_tris,
+                    MAX(source_license) AS sample_license
+                FROM asset_versions
+                GROUP BY generation_method, COALESCE(ai_model_name, generation_method)
+                ORDER BY version_count DESC, approved_count DESC
+                """
+            ).fetchall()
+            out = []
+            for r in rows:
+                cnt = int(r["version_count"])
+                app = int(r["approved_count"] or 0)
+                out.append(
+                    {
+                        "generation_method": r["generation_method"],
+                        "model_name": r["model_name"],
+                        "version_count": cnt,
+                        "approved_count": app,
+                        "qa_pass_rate_pct": round((app / cnt) * 100.0, 1) if cnt else 0.0,
+                        "avg_lod0_tris": int(r["avg_lod0_tris"]) if r["avg_lod0_tris"] is not None else None,
+                        "sample_license": r["sample_license"],
+                    }
+                )
+            return out
+        finally:
+            conn.close()

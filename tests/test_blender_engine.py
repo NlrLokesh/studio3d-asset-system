@@ -174,3 +174,33 @@ def test_blender_quadriflow_untextured_obj_passes_lod2_and_material_qa(tmp_path:
     assert qf_report["polycount"]["lod2"] <= cfg.android_budgets["prop"].lod2_max_tris
     passed, checks = validate_blender_output(qf_report, cfg)
     assert passed is True, f"Quadriflow/LOD2 QA failed: {checks}"
+
+
+def test_blender_mesh_repair_rigging_animation_and_materials(tmp_path: Path) -> None:
+    from studio3d.core.pipeline import ProductionPipeline
+    from studio3d.generation.intake import AssetRequest
+
+    cfg = load_config(overrides={"vault_root": str(tmp_path / "vault"), "log_dir": str(tmp_path / "logs")})
+    pipeline = ProductionPipeline(cfg)
+    res = pipeline.produce_asset(
+        AssetRequest(
+            category="CHAR",
+            subtype="NPC",
+            name="Rigged Studio Character",
+            description="Town character with humanoid rig and idle cycle",
+        ),
+        bake_resolution=128,
+        bake_samples=2,
+        preview_size=128,
+    )
+    assert res["qa_pass"] is True
+    bundle = pipeline.library.retrieve_asset(res["asset_id"], verify_checksums=True)
+    roles = {f["role"] for f in bundle["files"]}
+    assert "rig" in roles
+    rig_file = next(Path(f["abs_path"]) for f in bundle["files"] if f["role"] == "rig")
+    assert rig_file.is_file() and rig_file.stat().st_size > 200
+    tex_info = bundle["version"]["texture_info_json"]
+    assert tex_info["mesh_health"]["repair_applied"] is True
+    assert tex_info["rig"]["rigged"] is True and tex_info["rig"]["bone_count"] >= 10
+    mats = pipeline.library.list_materials()
+    assert len(mats) >= 1 and mats[0]["material_id"].startswith("MAT-")

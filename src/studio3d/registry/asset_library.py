@@ -1264,6 +1264,7 @@ class AssetLibrary:
             conn.execute("DELETE FROM project_assets WHERE asset_uuid = ?", (asset.asset_uuid,))
             conn.execute("DELETE FROM collection_items WHERE asset_uuid = ?", (asset.asset_uuid,))
             conn.execute("DELETE FROM export_packages WHERE asset_uuid = ?", (asset.asset_uuid,))
+            conn.execute("DELETE FROM materials WHERE asset_uuid = ?", (asset.asset_uuid,))
             conn.execute("DELETE FROM jobs WHERE asset_uuid = ?", (asset.asset_uuid,))
             conn.execute("DELETE FROM asset_events WHERE asset_uuid = ?", (asset.asset_uuid,))
             conn.execute("DELETE FROM asset_tags WHERE asset_uuid = ?", (asset.asset_uuid,))
@@ -1548,5 +1549,75 @@ class AssetLibrary:
                 (clean,),
             ).fetchall()
             return [dict(r) for r in rows]
+        finally:
+            conn.close()
+
+    def record_materials(
+        self,
+        asset_id: str,
+        version_tag: str,
+        material_details: list[dict[str, Any]],
+    ) -> list[dict[str, Any]]:
+        """Persist extracted PBR material specs with permanent MAT-* IDs."""
+        if not material_details:
+            return []
+        asset = self.get_asset(asset_id)
+        now = utc_now_iso()
+        inserted: list[dict[str, Any]] = []
+        with self.db.transaction() as conn:
+            last = conn.execute(
+                "SELECT material_id FROM materials WHERE material_id LIKE 'MAT-%' ORDER BY material_id DESC LIMIT 1"
+            ).fetchone()
+            next_seq = 1
+            if last is not None:
+                try:
+                    next_seq = int(str(last["material_id"]).split("-")[-1]) + 1
+                except ValueError:
+                    next_seq = 1
+            for mat in material_details:
+                mat_uuid = str(uuid.uuid4())
+                mat_id = f"MAT-{next_seq:06d}"
+                next_seq += 1
+                conn.execute(
+                    """
+                    INSERT INTO materials (
+                        material_uuid, material_id, asset_uuid, version_tag, name,
+                        base_color_json, metallic, roughness, created_at
+                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    """,
+                    (
+                        mat_uuid,
+                        mat_id,
+                        asset.asset_uuid,
+                        version_tag,
+                        str(mat.get("name", "Material")),
+                        json.dumps(mat.get("base_color", [0.8, 0.8, 0.8, 1.0])),
+                        float(mat.get("metallic", 0.0)),
+                        float(mat.get("roughness", 0.5)),
+                        now,
+                    ),
+                )
+                inserted.append({"material_id": mat_id, "name": mat.get("name"), "version_tag": version_tag})
+        return inserted
+
+    def list_materials(self, limit: int = 100) -> list[dict[str, Any]]:
+        conn = self.db.connect()
+        try:
+            rows = conn.execute(
+                """
+                SELECT m.*, a.asset_id, a.name AS asset_name
+                FROM materials m
+                JOIN assets a ON a.asset_uuid = m.asset_uuid
+                ORDER BY m.created_at DESC, m.material_id DESC
+                LIMIT ?
+                """,
+                (limit,),
+            ).fetchall()
+            out = []
+            for r in rows:
+                d = dict(r)
+                d["base_color"] = json.loads(d.pop("base_color_json"))
+                out.append(d)
+            return out
         finally:
             conn.close()

@@ -20,6 +20,7 @@ if SCRIPTS_DIR not in sys.path:
 
 import builders  # noqa: E402
 import common  # noqa: E402
+import rigging  # noqa: E402
 
 
 def _parse_job_spec() -> dict[str, Any]:
@@ -67,7 +68,8 @@ def run_pipeline(spec: dict[str, Any]) -> dict[str, Any]:
     for obj in mesh_objs:
         common.apply_all_modifiers(obj)
 
-    non_manifold_edges = sum(common.clean_mesh(obj) for obj in mesh_objs)
+    mesh_health = common.inspect_and_repair_meshes(mesh_objs)
+    non_manifold_edges = int(mesh_health["non_manifold_edges_after"])
     target_length = spec.get("target_length_m")
     dimensions = common.normalize_transform(root_obj, mesh_objs, target_length_m=target_length)
 
@@ -86,6 +88,18 @@ def run_pipeline(spec: dict[str, Any]) -> dict[str, Any]:
         common.apply_smooth_shading(mesh_objs, angle_deg=45.0)
         common.ensure_import_material(mesh_objs, spec.get("projection_image_path"))
     uv_ok = common.unwrap_uvs(mesh_objs, overwrite_existing=(mode != "import"))
+
+    material_details = common.extract_material_specs(mesh_objs)
+
+    rig_summary: dict[str, Any] = {"rigged": False, "bone_count": 0, "actions": [], "rigged_glb": None}
+    if spec.get("generate_rig", category in {"CHAR", "ANIM"}):
+        rig_summary = rigging.build_and_attach_rig(
+            mesh_objs=mesh_objs,
+            category=category,
+            subtype=subtype,
+            output_dir=out_dir,
+            asset_name=asset_name,
+        )
 
     # Save master .blend
     blend_dir = out_dir / "blend"
@@ -181,12 +195,16 @@ def run_pipeline(spec: dict[str, Any]) -> dict[str, Any]:
         },
         "material_count": len(material_names),
         "materials": material_names,
+        "material_details": material_details,
         "uv_unwrapped": uv_ok,
         "non_manifold_edges": non_manifold_edges,
+        "mesh_health": mesh_health,
+        "rig": rig_summary,
         "files": {
             "blend": blend_path,
             "fbx": fbx_path,
             "glb": glb_path,
+            "rig": rig_summary.get("rigged_glb"),
             "lods": lod_paths,
             "colliders": collider_paths,
             "textures": baked_textures,

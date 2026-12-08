@@ -330,6 +330,12 @@ def cmd_dashboard(args: argparse.Namespace) -> int:
     return 0
 
 
+def cmd_mcp(args: argparse.Namespace) -> int:
+    from studio3d.mcp_server import run_mcp_stdio_server
+
+    return run_mcp_stdio_server(args.config)
+
+
 def cmd_vault_audit(args: argparse.Namespace) -> int:
     lib, _, _ = _build_library(args.config)
     report = lib.audit_vault()
@@ -488,6 +494,8 @@ def build_parser() -> argparse.ArgumentParser:
     dash_p.add_argument("--host", default="127.0.0.1")
     dash_p.add_argument("--port", type=int, default=8765)
 
+    sub.add_parser("mcp", help="Run stdio Model Context Protocol (MCP) server for Antigravity")
+
     vault_p = sub.add_parser("vault", help="Vault integrity audit and disk reindex recovery")
     vault_sub = vault_p.add_subparsers(dest="vault_cmd", required=True)
     vault_sub.add_parser("audit", help="Verify SHA-256 checksums across every stored asset version")
@@ -543,6 +551,8 @@ def main(argv: Optional[list[str]] = None) -> int:
             return cmd_unity_integrate(args)
         if args.command == "dashboard":
             return cmd_dashboard(args)
+        if args.command == "mcp":
+            return cmd_mcp(args)
         if args.command == "vault" and args.vault_cmd == "audit":
             return cmd_vault_audit(args)
         if args.command == "vault" and args.vault_cmd == "reindex":

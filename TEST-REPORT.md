@@ -159,3 +159,15 @@ Observed Result: **`22 passed in 84.61s`** (9 Phase 2 + 5 Phase 3 + 3 Phase 4 + 
 - **Verification Suites Run Post-Edit:**
   - `pytest tests/test_asset_library.py tests/test_generation_router.py tests/test_foundation.py tests/test_blender_engine.py tests/test_expansion_and_reliability.py -v`: **`38 passed in 328.45s`** (`0 failed, 0 skipped`).
   - `pytest tests/test_dashboard.py tests/test_static_catalog.py -v` (loopback allowed): **`3 passed in 47.43s`** (`0 failed, 0 skipped`).
+
+---
+
+## 14. Real-World Matching, Antigravity MCP & Classic Cruiser (`VEH-BIKE-000002`) Verification
+
+- **Post-Edit Suites:**
+  - `pytest tests/test_generation_router.py tests/test_asset_library.py tests/test_foundation.py tests/test_blender_engine.py tests/test_motorcycle_e2e.py -v`: **`28 passed in 107.45s`** (`0 failed, 0 skipped`), including `test_frogleo_tuple_prefers_existing_local_file_over_static_url` and `test_real_world_compare_and_mcp_server_roundtrip`.
+  - `pytest tests/test_dashboard.py tests/test_static_catalog.py -v` (loopback allowed): **`3 passed in 30.08s`** (`0 failed, 0 skipped`). *(Existing `test_expansion_and_reliability.py` and `test_unity_integration.py` were not re-run in this pass.)*
+- **Live Verification (`D:\3DAssetVault` & Remote APIs):**
+  - `frogleo/Image-to-3D` live call on `media_1796715529045_352b2e5a.jpg`: auto-selected `r2,c2` colored perspective panel (`450x314`) and returned `hf_raw.obj` (`330,230` bytes) cleanly.
+  - `VEH-BIKE-000002` ("Royal Enfield Bullet 350"): `QA-3043B3620F32` `overall_pass: true`, `lifecycle_state: APPROVED`; turnaround PNGs visually verified open-spoke wheels, teardrop tank, engine fins, and peashooter silencer.
+  - `studio3d vault audit`: `healthy: true`, `versions_checked: 8`, `files_verified: 146`, `docs/` catalog count `8`, backup `20261208_081210_525492_bullet_and_mcp` verified (`true`).

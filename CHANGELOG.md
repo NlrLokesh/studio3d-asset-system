@@ -167,3 +167,18 @@ All notable project milestones, architectural decisions, and phase completions a
 - **Critical `.glb` Import UV Scramble Fix (`common.py` / `pipeline_worker.py`):** Preserved existing AI-generated UV maps on `mode == "import"` instead of overwriting them with `smart_project`, and preserved source UV bindings during Cycles proxy baking (`Studio3DBakeUV`).
 - **Critical `.glb` Hierarchy Grounding & Scale Fix (`pipeline_worker.py`):** Parented top-level imported transform nodes (`obj.parent is None or obj.parent not in imported_set`) under `<ASSET>_Root` so `normalize_transform` properly scales and grounds imported `.glb` assets at `min_z_m == 0.0`.
 - **Vault Fleet Updated:** Removed stray `huskey` fallbacks and produced `ANIM-DOG-000001` ("Siberian Husky Puppy", `trellis-community/TRELLIS` + Blender 5.3 cleanup, `4700` LOD0 tris, `0.65m`, `min_z=0.0`, `QA PASS`, `v001 APPROVED`).
+
+---
+
+## [0.9.5] - 2026-12-08 — Real-World Free Asset Comparison, Antigravity MCP Server & Classic Cruiser Bullet 350
+
+### Added
+- Implemented free real-world comparison & CC0 import engine (`src/studio3d/generation/real_world_matcher.py`) querying Poly Haven CC0 models (`api.polyhaven.com`), Wikipedia specs, ambientCG materials, Sketchfab CC0/CC-BY search, and local Vault.
+- Added `/api/ai/real-world-search`, `/api/ai/import-polyhaven`, and automatic real-world reference comparison inside `/api/generate/analyze` (`src/studio3d/web/app.py`) + 1-click CC0 import controls in the Studio UI (`src/studio3d/web/static/{index.html, app.js}`).
+- Implemented stdio MCP server (`src/studio3d/mcp_server.py`, `studio3d mcp` CLI command), registered `"studio3d"` in Antigravity global `mcp_config.json`, and added workspace skill `.agents/skills/studio3d-creator/SKILL.md`.
+- Added `_build_classic_cruiser` (`src/studio3d/blender_engine/scripts/builders.py`) with 16 see-through spoked wheels, sculpted teardrop black-and-gold tank, 349cc finned air-cooled engine, peashooter exhaust, dual rear shocks, round DRL headlamp, and Android budgets.
+
+### Fixed
+- Fixed `_extract_file_path` in `src/studio3d/generation/backends.py` to prefer existing downloaded files (e.g. `frogleo/Image-to-3D` `.obj`) over server-relative `/static/...` URL strings.
+- Upgraded `src/studio3d/generation/image_prep.py` to score all multi-row turnaround cells by chroma/contrast so colored profile/3Q panels are chosen instead of gray wireframes.
+- Cleaned up `VEH-BIKE-000002..000007` test runs and rebuilt `VEH-BIKE-000002` ("Royal Enfield Bullet 350", `2.145m`, `QA PASS`, `v001 APPROVED`, `8` approved assets total in Vault and `docs/`).

@@ -88,6 +88,10 @@ class ProductionPipeline:
             budget_key = CATEGORY_TO_BUDGET_KEY.get(analysis.category, "prop")
             budget = self.config.android_budgets.get(budget_key, DEFAULT_FALLBACK_BUDGET)
 
+            spec_params = dict(gen_res.params)
+            if request.name or request.description:
+                spec_params.setdefault("_request_text", f"{request.name} {request.description}".strip())
+
             blender_spec: dict[str, Any] = {
                 "mode": gen_res.blender_mode,
                 "category": analysis.category,
@@ -95,7 +99,7 @@ class ProductionPipeline:
                 "asset_name": asset.asset_id,
                 "output_dir": str(blend_dir),
                 "target_length_m": request.target_length_m,
-                "params": gen_res.params,
+                "params": spec_params,
                 "bake_textures": True,
                 "bake_resolution": bake_resolution,
                 "bake_samples": bake_samples,

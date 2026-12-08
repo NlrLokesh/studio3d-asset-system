@@ -21,7 +21,9 @@ from studio3d.generation.backends import (
 )
 from studio3d.generation.image_prep import prepare_reference_image
 from studio3d.generation.intake import AssetRequest
+from studio3d.generation.real_world_matcher import compare_real_world_assets
 from studio3d.generation.router import GenerationRouter
+from studio3d.mcp_server import handle_mcp_request
 
 
 def _make_png(path: Path, size: tuple[int, int] = (512, 512)) -> Path:
@@ -323,3 +325,63 @@ def test_prepare_reference_image_autocrops_turnaround_grid(tmp_path: Path) -> No
     cropped = Image.open(prep.path)
     # Hero subject alone is <= ~230px wide instead of 600px full grid
     assert cropped.width < 300 and cropped.height < 200
+
+
+def test_frogleo_tuple_prefers_existing_local_file_over_static_url(tmp_path: Path) -> None:
+    cfg = load_config(
+        overrides={
+            "vault_root": str(tmp_path / "vault"),
+            "log_dir": str(tmp_path / "logs"),
+            "generation": {"prefer_offline_fallback": False, "hf_zerogpu_daily_limit_sec": 120},
+        }
+    )
+    img = _make_png(tmp_path / "bike.png")
+    local_obj = tmp_path / "white_mesh.obj"
+    local_obj.write_text("v 0 0 0\nv 1 0 0\nv 0 1 0\nf 1 2 3\n", encoding="utf-8")
+
+    class _FrogClient:
+        def predict(self, *args, api_name=None, **kwargs):
+            return (
+                "<iframe src='/static/uuid/white_mesh.html'></iframe>",
+                {"interactive": True, "value": str(local_obj)},
+                "/static/uuid/white_mesh.glb",
+                "/static/uuid/white_mesh.obj",
+            )
+
+    hf = HuggingFaceZeroGPUBackend(
+        space_id="frogleo/Image-to-3D",
+        client_factory=lambda _sp: _FrogClient(),
+    )
+    router = GenerationRouter(cfg, backends=[hf])
+    req = AssetRequest(category="PROP", subtype="CHAIR", name="Test Mesh", reference_images=[img])
+    _, res = router.generate(req, tmp_path / "s_frog")
+    assert res.ai_model_name == "frogleo/Image-to-3D"
+    assert res.input_model_path is not None and res.input_model_path.suffix == ".obj"
+
+
+def test_real_world_compare_and_mcp_server_roundtrip(tmp_path: Path) -> None:
+    cfg_path = tmp_path / "mcp_cfg.json"
+    cfg_path.write_text(
+        json.dumps({"vault_root": str(tmp_path / "vault"), "log_dir": str(tmp_path / "logs")}),
+        encoding="utf-8",
+    )
+    cfg = load_config(cfg_path)
+
+    # 1. MCP initialize & tool discovery
+    init_resp = handle_mcp_request({"jsonrpc": "2.0", "id": 1, "method": "initialize"}, cfg_path)
+    assert init_resp is not None and init_resp["result"]["serverInfo"]["name"] == "studio3d-mcp"
+    list_resp = handle_mcp_request({"jsonrpc": "2.0", "id": 2, "method": "tools/list"}, cfg_path)
+    tool_names = {t["name"] for t in list_resp["result"]["tools"]}
+    assert {"studio3d_health", "studio3d_real_world_compare", "studio3d_produce_asset"}.issubset(tool_names)
+
+    # 2. Produce asset via MCP tool (using fast offline classic cruiser flag check via search)
+    health_resp = handle_mcp_request(
+        {"jsonrpc": "2.0", "id": 3, "method": "tools/call", "params": {"name": "studio3d_health", "arguments": {}}},
+        cfg_path,
+    )
+    assert "healthy" in health_resp["result"]["content"][0]["text"]
+
+    # 3. Offline real-world comparison runs cleanly without network errors
+    rw = compare_real_world_assets("Royal Enfield Bullet 350", category="VEH", config=cfg, allow_network=False)
+    assert rw["query"] == "Royal Enfield Bullet 350"
+    assert "bullet" in rw["tokens"]

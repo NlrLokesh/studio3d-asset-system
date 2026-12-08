@@ -22,6 +22,10 @@ from studio3d.core.models import JobStatus, LifecycleState, StudioConfig
 from studio3d.core.pipeline import ProductionPipeline
 from studio3d.generation.backends import HuggingFaceZeroGPUBackend
 from studio3d.generation.intake import AssetRequest
+from studio3d.generation.real_world_matcher import (
+    compare_real_world_assets,
+    download_polyhaven_gltf,
+)
 from studio3d.generation.router import GenerationRouter
 from studio3d.registry.asset_library import AssetLibrary
 from studio3d.registry.backup import BackupManager
@@ -199,7 +203,46 @@ def create_app(
             target_length_m=target_length_m,
         )
         analysis = GenerationRouter(cfg).analyze(req)
-        return analysis.model_dump(mode="json")
+        payload = analysis.model_dump(mode="json")
+        query_text = f"{name} {description}".strip()
+        payload["real_world_matches"] = compare_real_world_assets(
+            query_text, category=category, config=cfg
+        )
+        return payload
+
+    class RealWorldSearchBody(BaseModel):
+        query: str
+        category: str = ""
+
+    @app.post("/api/ai/real-world-search")
+    def api_real_world_search(body: RealWorldSearchBody) -> dict[str, Any]:
+        cfg, *_ = _services()
+        return compare_real_world_assets(body.query, category=body.category, config=cfg)
+
+    class PolyHavenImportBody(BaseModel):
+        polyhaven_id: str
+        category: str = "PROP"
+        subtype: str = "CC0"
+        name: str
+        target_length_m: Optional[float] = None
+
+    @app.post("/api/ai/import-polyhaven")
+    def api_import_polyhaven(body: PolyHavenImportBody) -> dict[str, Any]:
+        cfg, storage, _, _, _, pipeline = _services()
+        dl_dir = storage.allocate_job_staging(f"WEB-PH-{body.polyhaven_id}")
+        gltf_path = download_polyhaven_gltf(body.polyhaven_id, dl_dir)
+        req = AssetRequest(
+            category=body.category,
+            subtype=body.subtype,
+            name=body.name,
+            description=f"Imported free CC0 real-world model from Poly Haven ({body.polyhaven_id})",
+            external_model_path=gltf_path,
+            external_model_source=f"PolyHaven:{body.polyhaven_id}",
+            external_model_license="CC0",
+            target_length_m=body.target_length_m,
+            tags=["polyhaven", "cc0", body.polyhaven_id.lower()],
+        )
+        return pipeline.produce_asset(req, bake_resolution=512, bake_samples=6, preview_size=512)
 
     @app.post("/api/generate/produce")
     async def api_generate_produce(

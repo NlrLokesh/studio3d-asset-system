@@ -1,7 +1,46 @@
 {
-  "generated_at": "2026-12-08T05:28:49.533533+00:00",
-  "asset_count": 7,
+  "generated_at": "2026-12-08T08:12:10.031617+00:00",
+  "asset_count": 8,
   "assets": [
+    {
+      "asset_id": "VEH-BIKE-000002",
+      "asset_uuid": "27c4eeae-8506-4ce0-b458-3405fc22ba9b",
+      "name": "Royal Enfield Bullet 350",
+      "description": "Black and gold pinstripe classic cruiser motorcycle with 349cc finned engine, teardrop tank, peashooter exhaust, spoked wheels, dual rear shocks, round DRL headlamp, 2145mm length, 1390mm wheelbase",
+      "category": "VEH",
+      "subtype": "BIKE",
+      "version_tag": "v001",
+      "lifecycle_state": "APPROVED",
+      "generation_method": "blender_parametric",
+      "source_license": "Custom-Original",
+      "target_platform": "Android",
+      "dimensions_m": {
+        "width_x_m": 0.8182,
+        "length_y_m": 2.145,
+        "height_z_m": 1.3656,
+        "min_z_m": 0.0
+      },
+      "polycount_lod0": 4078,
+      "polycount_lod1": 3288,
+      "polycount_lod2": 1124,
+      "tags": [
+        "bullet",
+        "classic",
+        "cruiser",
+        "enfield",
+        "motorcycle",
+        "nellore"
+      ],
+      "projects": [],
+      "glb": "assets/VEH-BIKE-000002/v001/VEH-BIKE-000002.glb",
+      "previews": [
+        "assets/VEH-BIKE-000002/v001/preview_front_3q.png",
+        "assets/VEH-BIKE-000002/v001/preview_rear_3q.png",
+        "assets/VEH-BIKE-000002/v001/preview_side.png",
+        "assets/VEH-BIKE-000002/v001/preview_top_3q.png"
+      ],
+      "updated_at": "2026-12-08T08:10:20.664255+00:00"
+    },
     {
       "asset_id": "ANIM-DOG-000001",
       "asset_uuid": "798da6bc-5c71-4038-814c-f265e3b8e448",

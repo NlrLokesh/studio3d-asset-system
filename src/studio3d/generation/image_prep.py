@@ -92,12 +92,12 @@ def _extract_subject_bounds(panel: Image.Image) -> tuple[int, int, int, int]:
         total = 0
         for x in range(0, pw, step_x):
             total += 1
-            if not _is_close(px[x, y], row_bg, tol=18):
+            if not _is_close(px[x, y], row_bg, tol=28):
                 misses += 1
-        if total > 0 and (misses / total) > 0.015:
+        if total > 0 and (misses / total) > 0.025:
             fg_rows.append(y)
 
-    spans = _contiguous_spans(fg_rows, min_len=max(8, int(ph * 0.08)))
+    spans = _contiguous_spans(fg_rows, min_len=max(10, int(ph * 0.09)))
     y0, y1 = max(spans, key=lambda s: s[1] - s[0]) if spans else (0, ph)
 
     fg_cols: list[int] = []
@@ -107,29 +107,53 @@ def _extract_subject_bounds(panel: Image.Image) -> tuple[int, int, int, int]:
         total = 0
         for y in range(y0, y1, step_y):
             total += 1
-            if not _is_close(px[x, y], px[2, y], tol=18):
+            if not _is_close(px[x, y], px[2, y], tol=28):
                 misses += 1
-        if total > 0 and (misses / total) > 0.015:
+        if total > 0 and (misses / total) > 0.025:
             fg_cols.append(x)
 
     x0, x1 = (fg_cols[0], fg_cols[-1] + 1) if fg_cols else (0, pw)
     return x0, y0, x1, y1
 
 
-def _strip_label_islands_and_tight_crop(panel: Image.Image) -> tuple[Image.Image, Image.Image]:
-    """Return (padded_ai_input, tight_texproj_bleed_image) for a single studio panel."""
+def _score_panel(tight: Image.Image, row_idx: int, col_idx: int) -> float:
+    """Prefer colored, wide profile/3Q subjects over grayscale wireframes or tiny banners."""
+    w, h = tight.size
+    if w < 60 or h < 60:
+        return -1.0
+    sample = tight.copy()
+    sample.thumbnail((96, 96), Image.Resampling.BILINEAR)
+    px = sample.load()
+    sw, sh = sample.size
+    chroma_sum = 0.0
+    dark_count = 0
+    total = sw * sh
+    for y in range(sh):
+        for x in range(sw):
+            r, g, b = px[x, y]
+            chroma_sum += abs(r - g) + abs(g - b) + abs(r - b)
+            if max(r, g, b) < 110:
+                dark_count += 1
+    chroma_mean = chroma_sum / max(1, total)
+    dark_frac = dark_count / max(1, total)
+    aspect_bonus = 1.15 if 1.05 <= (w / max(1, h)) <= 2.4 else 0.9
+    # Solid textured objects have rich dark+color mass; line wireframes stay bright & desaturated.
+    pos_tiebreak = 0.02 if (row_idx == 0 and col_idx == 0) else 0.0
+    return (chroma_mean * 1.5 + dark_frac * 35.0) * aspect_bonus + pos_tiebreak
+
+
+def _strip_label_islands_and_tight_crop(panel: Image.Image) -> tuple[Image.Image, Image.Image, Image.Image]:
+    """Return (tight_crop, padded_ai_input, tight_texproj_bleed_image)."""
     pw, ph = panel.size
     px = panel.load()
     x0, y0, x1, y1 = _extract_subject_bounds(panel)
     tight = panel.crop((x0, y0, x1, y1))
 
-    # Padded studio portrait for AI 3D reconstruction
     bg = px[2, max(0, min(ph - 1, (y0 + y1) // 2))]
     pad = max(16, int(max(x1 - x0, y1 - y0) * 0.06))
     canvas = Image.new("RGB", (tight.width + 2 * pad, tight.height + 2 * pad), bg)
     canvas.paste(tight, (pad, pad))
 
-    # Tight foreground texture-projection map with edge color bleed so curved boundaries stay fur-colored
     tex = tight.copy()
     tex.thumbnail((512, 512), Image.Resampling.LANCZOS)
     tw, th = tex.size
@@ -164,11 +188,28 @@ def _strip_label_islands_and_tight_crop(panel: Image.Image) -> tuple[Image.Image
         if not updates:
             break
 
-    return canvas, tex
+    return tight, canvas, tex
+
+
+def _detect_row_columns(px: object, w: int, ry0: int, ry1: int, step_y: int) -> list[tuple[int, int]]:
+    """Detect column spans inside one horizontal row band."""
+    v_gutter_cols = [
+        x for x in range(int(w * 0.12), int(w * 0.88)) if _col_is_bg(px, x, ry0, ry1, step_y)
+    ]
+    v_gutters = _contiguous_spans(v_gutter_cols, min_len=max(6, int(w * 0.006)))
+    col_bounds: list[tuple[int, int]] = []
+    prev_x = 0
+    for g0, g1 in v_gutters:
+        if g0 - prev_x > int(w * 0.12):
+            col_bounds.append((prev_x, g0))
+        prev_x = g1
+    if w - prev_x > int(w * 0.12):
+        col_bounds.append((prev_x, w))
+    return col_bounds or [(0, w)]
 
 
 def prepare_reference_image(image_path: Path, out_dir: Path) -> PreparedImage:
-    """Auto-crop multi-view turnaround grids and prepare clean texture projection when backdrop is uniform."""
+    """Auto-crop multi-view turnaround grids (preferring colored profile/3Q over wireframe)."""
     im = Image.open(image_path).convert("RGB")
     w, h = im.size
     if w < 256 or h < 256:
@@ -193,50 +234,35 @@ def prepare_reference_image(image_path: Path, out_dir: Path) -> PreparedImage:
     step_x = max(1, w // 240)
     step_y = max(1, h // 240)
 
-    # 1. Detect horizontal gutters across interior 20%..80% height
     h_gutter_rows = [
-        y for y in range(int(h * 0.20), int(h * 0.80)) if _row_is_uniform(px, y, w, step_x)
+        y for y in range(int(h * 0.12), int(h * 0.88)) if _row_is_uniform(px, y, w, step_x)
     ]
     h_gutters = _contiguous_spans(h_gutter_rows, min_len=max(6, int(h * 0.008)))
     row_bounds: list[tuple[int, int]] = []
     prev_y = 0
     for g0, g1 in h_gutters:
-        if g0 - prev_y > int(h * 0.18):
+        if g0 - prev_y > int(h * 0.15):
             row_bounds.append((prev_y, g0))
         prev_y = g1
-    if h - prev_y > int(h * 0.18):
+    if h - prev_y > int(h * 0.15):
         row_bounds.append((prev_y, h))
     if not row_bounds:
         row_bounds = [(0, h)]
 
-    # 2. Detect vertical gutters within the first row
-    ry0, ry1 = row_bounds[0]
-    v_gutter_cols = [
-        x for x in range(int(w * 0.12), int(w * 0.88)) if _col_is_bg(px, x, ry0, ry1, step_y)
-    ]
-    v_gutters = _contiguous_spans(v_gutter_cols, min_len=max(6, int(w * 0.006)))
-    col_bounds: list[tuple[int, int]] = []
-    prev_x = 0
-    for g0, g1 in v_gutters:
-        if g0 - prev_x > int(w * 0.12):
-            col_bounds.append((prev_x, g0))
-        prev_x = g1
-    if w - prev_x > int(w * 0.12):
-        col_bounds.append((prev_x, w))
-    if not col_bounds:
-        col_bounds = [(0, w)]
+    all_cells: list[tuple[int, int, tuple[int, int], tuple[int, int]]] = []
+    max_cols = 1
+    for r_idx, (ry0, ry1) in enumerate(row_bounds):
+        cols_in_row = _detect_row_columns(px, w, ry0, ry1, step_y)
+        max_cols = max(max_cols, len(cols_in_row))
+        for c_idx, (cx0, cx1) in enumerate(cols_in_row):
+            all_cells.append((r_idx, c_idx, (cx0, cx1), (ry0, ry1)))
 
     rows = len(row_bounds)
-    cols = len(col_bounds)
-    cx0, cx1 = col_bounds[0]
-    panel = im.crop((cx0, ry0, cx1, ry1))
-    cleaned, texproj = _strip_label_islands_and_tight_crop(panel)
-
-    out_dir.mkdir(parents=True, exist_ok=True)
-    texproj_path = out_dir / f"{image_path.stem}_texproj.png"
-    texproj.save(texproj_path, format="PNG")
-
-    if rows == 1 and cols == 1:
+    if rows == 1 and max_cols == 1:
+        _, cleaned, texproj = _strip_label_islands_and_tight_crop(im)
+        out_dir.mkdir(parents=True, exist_ok=True)
+        texproj_path = out_dir / f"{image_path.stem}_texproj.png"
+        texproj.save(texproj_path, format="PNG")
         return PreparedImage(
             path=image_path,
             original_path=image_path,
@@ -246,13 +272,32 @@ def prepare_reference_image(image_path: Path, out_dir: Path) -> PreparedImage:
             texproj_path=texproj_path,
         )
 
+    # Score every cell and choose the richest colored/solid profile/3Q panel
+    best_score = -1e9
+    best_pair: tuple[Image.Image, Image.Image, int, int] | None = None
+    for r_idx, c_idx, (cx0, cx1), (ry0, ry1) in all_cells:
+        panel = im.crop((cx0, ry0, cx1, ry1))
+        tight, cleaned, texproj = _strip_label_islands_and_tight_crop(panel)
+        score = _score_panel(tight, r_idx, c_idx)
+        if score > best_score:
+            best_score = score
+            best_pair = (cleaned, texproj, r_idx, c_idx)
+
+    assert best_pair is not None
+    cleaned, texproj, picked_r, picked_c = best_pair
+    out_dir.mkdir(parents=True, exist_ok=True)
     out_path = out_dir / f"{image_path.stem}_autocrop.png"
+    texproj_path = out_dir / f"{image_path.stem}_texproj.png"
     cleaned.save(out_path, format="PNG")
+    texproj.save(texproj_path, format="PNG")
     return PreparedImage(
         path=out_path,
         original_path=image_path,
         was_grid_cropped=True,
-        grid_shape=(rows, cols),
-        notes=f"Auto-cropped {cols}x{rows} multi-view sheet to hero single view ({cleaned.width}x{cleaned.height})",
+        grid_shape=(rows, max_cols),
+        notes=(
+            f"Auto-cropped {max_cols}x{rows} multi-view sheet (selected rich panel r{picked_r+1},c{picked_c+1}: "
+            f"{cleaned.width}x{cleaned.height})"
+        ),
         texproj_path=texproj_path,
     )

@@ -156,6 +156,7 @@ def _build_wheel_mesh(
     spokes: int,
     mat_rubber: bpy.types.Material,
     mat_metal: bpy.types.Material,
+    open_spokes: bool = False,
 ) -> bpy.types.Object:
     """Create a wheel centered at (0,0,0) rotating around local X axis."""
     bm = bmesh.new()
@@ -188,14 +189,23 @@ def _build_wheel_mesh(
             )
             face.material_index = 0
 
-    _add_cyl_to_bm(
-        bm,
-        Vector((-tire_width * 0.36, 0.0, 0.0)),
-        Vector((tire_width * 0.36, 0.0, 0.0)),
-        radius1=rim_radius * 0.96,
-        segments=18,
-        mat_idx=1,
-    )
+    if open_spokes:
+        # Inner rim lip ring + hub only so wire spokes remain see-through
+        for i in range(ring_segs):
+            a0 = (2.0 * math.pi * i) / ring_segs
+            a1 = (2.0 * math.pi * ((i + 1) % ring_segs)) / ring_segs
+            p0 = Vector((0.0, math.cos(a0) * rim_radius * 0.94, math.sin(a0) * rim_radius * 0.94))
+            p1 = Vector((0.0, math.cos(a1) * rim_radius * 0.94, math.sin(a1) * rim_radius * 0.94))
+            _add_cyl_to_bm(bm, p0, p1, radius1=0.016, segments=6, mat_idx=1)
+    else:
+        _add_cyl_to_bm(
+            bm,
+            Vector((-tire_width * 0.36, 0.0, 0.0)),
+            Vector((tire_width * 0.36, 0.0, 0.0)),
+            radius1=rim_radius * 0.96,
+            segments=18,
+            mat_idx=1,
+        )
     _add_cyl_to_bm(
         bm,
         Vector((-tire_width * 0.45, 0.0, 0.0)),
@@ -224,9 +234,133 @@ def _build_wheel_mesh(
 # ---------------------------------------------------------------------------
 
 
+def _build_classic_cruiser(cfg: dict[str, Any]) -> dict[str, Any]:
+    """Build a detailed classic cruiser motorcycle (e.g., Royal Enfield Bullet 350 silhouette)."""
+    paint_rgba = tuple(cfg.get("paint_color", [0.035, 0.035, 0.04, 1.0]))
+    wheel_r = float(cfg.get("wheel_radius_m", 0.315))
+    wheelbase = float(cfg.get("wheelbase_m", 1.39))
+    front_y = -wheelbase * 0.5
+    rear_y = wheelbase * 0.5
+
+    root = bpy.data.objects.new("Motorcycle_Root", None)
+    bpy.context.scene.collection.objects.link(root)
+
+    # 4 materials matching Android vehicle budget (max_materials=4)
+    mat_paint = _make_pbr_material("Paint_Body", paint_rgba, metallic=0.45, roughness=0.22)
+    mat_trim = _make_pbr_material("Metal_Rubber_Trim", (0.09, 0.09, 0.10, 1.0), metallic=0.35, roughness=0.62)
+    mat_chrome = _make_pbr_material("Chrome_Gold_Trim", (0.76, 0.66, 0.42, 1.0), metallic=0.88, roughness=0.24)
+    mat_glass = _make_pbr_material(
+        "Glass_Lights",
+        (0.95, 0.97, 1.0, 1.0),
+        metallic=0.05,
+        roughness=0.10,
+        emission_color=(1.0, 0.96, 0.88, 1.0),
+        emission_strength=1.6,
+    )
+
+    bm_body = bmesh.new()
+    # Cradle chassis tubes
+    _add_cyl_to_bm(bm_body, Vector((0, rear_y - 0.12, 0.61)), Vector((0, front_y + 0.22, 0.82)), 0.028, 0.028, 10, mat_idx=1)
+    _add_cyl_to_bm(bm_body, Vector((0, front_y + 0.22, 0.82)), Vector((0, -0.22, 0.32)), 0.025, 0.025, 8, mat_idx=1)
+    _add_cyl_to_bm(bm_body, Vector((0, -0.22, 0.32)), Vector((0, 0.14, 0.32)), 0.025, 0.025, 8, mat_idx=1)
+    # 349cc air-cooled finned vertical cylinder + crankcases
+    _add_cyl_to_bm(bm_body, Vector((-0.09, -0.05, 0.35)), Vector((0.09, -0.05, 0.35)), 0.115, 0.115, 14, mat_idx=1)
+    _add_cyl_to_bm(bm_body, Vector((-0.11, 0.08, 0.34)), Vector((0.11, 0.08, 0.34)), 0.095, 0.095, 14, mat_idx=2)
+    _add_cyl_to_bm(bm_body, Vector((0.0, -0.06, 0.41)), Vector((0.0, -0.09, 0.62)), 0.072, 0.068, 12, mat_idx=1)
+    for k in range(6):
+        z_fin = 0.45 + k * 0.026
+        _add_cyl_to_bm(bm_body, Vector((0.0, -0.06 - k * 0.004, z_fin)), Vector((0.0, -0.06 - k * 0.004, z_fin + 0.010)), 0.096, 0.096, 12, mat_idx=2)
+    # Exhaust header + horizontal peashooter silencer
+    _add_cyl_to_bm(bm_body, Vector((0.08, -0.14, 0.47)), Vector((0.16, -0.22, 0.25)), 0.024, 0.024, 10, mat_idx=1)
+    _add_cyl_to_bm(bm_body, Vector((0.16, -0.22, 0.25)), Vector((0.17, 0.18, 0.25)), 0.024, 0.026, 10, mat_idx=1)
+    _add_cyl_to_bm(bm_body, Vector((0.17, 0.18, 0.25)), Vector((0.18, rear_y + 0.16, 0.27)), 0.044, 0.052, 12, mat_idx=2)
+    _add_cyl_to_bm(bm_body, Vector((0.18, rear_y + 0.16, 0.27)), Vector((0.18, rear_y + 0.27, 0.275)), 0.052, 0.028, 12, mat_idx=2)
+    # Swingarm & dual angled rear coil shocks
+    for side in (-0.115, 0.115):
+        _add_cyl_to_bm(bm_body, Vector((side, 0.10, 0.34)), Vector((side, rear_y, wheel_r)), 0.022, 0.020, 8, mat_idx=1)
+        _add_cyl_to_bm(bm_body, Vector((side, rear_y - 0.04, wheel_r + 0.04)), Vector((side, rear_y - 0.20, 0.67)), 0.026, 0.022, 10, mat_idx=2)
+    # Teardrop contoured cruiser fuel tank (seamless sculpted sphere profile) + gold emblem stripes
+    before_tank = set(bm_body.faces)
+    mat_tank = (
+        Matrix.Translation((0.0, -0.23, 0.84))
+        @ Euler((math.radians(-10), 0.0, 0.0), "XYZ").to_matrix().to_4x4()
+        @ Matrix.Diagonal((0.155, 0.235, 0.125, 1.0))
+    )
+    bmesh.ops.create_uvsphere(bm_body, u_segments=16, v_segments=10, radius=1.0, matrix=mat_tank)
+    for f in bm_body.faces:
+        if f not in before_tank:
+            f.material_index = 0
+    for side in (-0.150, 0.150):
+        _add_box_to_bm(bm_body, (side, -0.24, 0.84), (0.012, 0.22, 0.022), rot_euler=(math.radians(-10), 0, 0), mat_idx=2)
+    # Side tool box covers + Bullet badge
+    for side in (-0.115, 0.115):
+        _add_box_to_bm(bm_body, (side, 0.16, 0.64), (0.04, 0.26, 0.18), mat_idx=0)
+        _add_box_to_bm(bm_body, (side * 1.12, 0.16, 0.65), (0.01, 0.14, 0.04), mat_idx=2)
+    # Ribbed leather bench saddle & rear chrome grab rail
+    for s_idx in range(5):
+        y_seg = 0.08 + s_idx * 0.11
+        z_seg = 0.75 + (0.03 if s_idx >= 3 else 0.0)
+        _add_box_to_bm(bm_body, (0.0, y_seg, z_seg), (0.25, 0.105, 0.095), mat_idx=1)
+    _add_cyl_to_bm(bm_body, Vector((-0.12, 0.56, 0.79)), Vector((-0.12, rear_y + 0.02, 0.83)), 0.014, 0.014, 8, mat_idx=2)
+    _add_cyl_to_bm(bm_body, Vector((0.12, 0.56, 0.79)), Vector((0.12, rear_y + 0.02, 0.83)), 0.014, 0.014, 8, mat_idx=2)
+    _add_cyl_to_bm(bm_body, Vector((-0.12, rear_y + 0.02, 0.83)), Vector((0.12, rear_y + 0.02, 0.83)), 0.014, 0.014, 8, mat_idx=2)
+    # Vintage deep rear fender & classic round tail light
+    _add_box_to_bm(bm_body, (0.0, rear_y + 0.02, wheel_r + 0.38), (0.19, 0.36, 0.06), rot_euler=(math.radians(14), 0, 0), mat_idx=0)
+    _add_box_to_bm(bm_body, (0.0, rear_y + 0.23, wheel_r + 0.25), (0.16, 0.06, 0.22), rot_euler=(math.radians(-26), 0, 0), mat_idx=0)
+    _add_cyl_to_bm(bm_body, Vector((0.0, rear_y + 0.22, wheel_r + 0.33)), Vector((0.0, rear_y + 0.27, wheel_r + 0.33)), 0.038, 0.035, 12, mat_idx=3)
+    body_obj = _finalize_mesh_obj("Body_Frame", bm_body, [mat_paint, mat_trim, mat_chrome, mat_glass], root)
+
+    steer_pivot = Vector((0.0, front_y + 0.22, 0.82))
+    bm_fork = bmesh.new()
+    axle_local = Vector((0.0, front_y, wheel_r)) - steer_pivot
+    for side in (-0.095, 0.095):
+        _add_cyl_to_bm(bm_fork, Vector((side, 0.0, 0.09)), axle_local + Vector((side, 0.0, 0.0)), 0.024, 0.020, 10, mat_idx=2)
+        # Accordion fork gaiters
+        _add_cyl_to_bm(bm_fork, Vector((side, -0.02, -0.10)), Vector((side, -0.07, -0.28)), 0.034, 0.034, 10, mat_idx=1)
+    # Deep classic front mudguard
+    _add_box_to_bm(bm_fork, (0.0, axle_local.y - 0.01, axle_local.z + wheel_r + 0.05), (0.155, 0.42, 0.055), rot_euler=(math.radians(-12), 0, 0), mat_idx=0)
+    # Classic round headlamp nacelle + chrome bezel + DRL LED face
+    _add_cyl_to_bm(bm_fork, Vector((0.0, -0.04, 0.07)), Vector((0.0, -0.17, 0.07)), 0.092, 0.095, 16, mat_idx=0)
+    _add_cyl_to_bm(bm_fork, Vector((0.0, -0.17, 0.07)), Vector((0.0, -0.195, 0.07)), 0.095, 0.088, 16, mat_idx=2)
+    _add_cyl_to_bm(bm_fork, Vector((0.0, -0.19, 0.07)), Vector((0.0, -0.205, 0.07)), 0.078, 0.074, 16, mat_idx=3)
+    # Analog twin speedometer pod + wide swept cruiser bars & round mirrors
+    _add_cyl_to_bm(bm_fork, Vector((0.0, -0.03, 0.19)), Vector((0.0, -0.03, 0.24)), 0.055, 0.052, 14, mat_idx=2)
+    _add_cyl_to_bm(bm_fork, Vector((-0.36, 0.05, 0.22)), Vector((0.36, 0.05, 0.22)), 0.017, 0.017, 10, mat_idx=2)
+    for side in (-0.33, 0.33):
+        _add_cyl_to_bm(bm_fork, Vector((side * 0.85, 0.05, 0.22)), Vector((side * 1.15, 0.08, 0.22)), 0.023, 0.023, 10, mat_idx=1)
+        _add_cyl_to_bm(bm_fork, Vector((side * 0.78, 0.05, 0.23)), Vector((side * 0.90, 0.03, 0.39)), 0.008, 0.008, 6, mat_idx=2)
+        _add_cyl_to_bm(bm_fork, Vector((side * 0.90, 0.04, 0.42)), Vector((side * 0.90, 0.00, 0.42)), 0.048, 0.048, 14, mat_idx=1)
+    fork_obj = _finalize_mesh_obj("Steering_Fork_Handlebar", bm_fork, [mat_paint, mat_trim, mat_chrome, mat_glass], root, location=steer_pivot)
+
+    wheel_front = _build_wheel_mesh("Wheel_Front", wheel_r, 0.11, wheel_r * 0.68, 16, mat_trim, mat_chrome, open_spokes=True)
+    wheel_front.location = Vector((0.0, front_y, wheel_r))
+    _link_to_parent(wheel_front, fork_obj)
+    wheel_front.matrix_parent_inverse = Matrix.Translation(-steer_pivot)
+
+    wheel_rear = _build_wheel_mesh("Wheel_Rear", wheel_r * 1.01, 0.135, wheel_r * 0.68, 16, mat_trim, mat_chrome, open_spokes=True)
+    wheel_rear.location = Vector((0.0, rear_y, wheel_r * 1.01))
+    _link_to_parent(wheel_rear, root)
+
+    return {
+        "root": root,
+        "meshes": [body_obj, fork_obj, wheel_front, wheel_rear],
+        "wheel_pivots": {
+            "Wheel_Front": [round(v, 4) for v in wheel_front.matrix_world.translation],
+            "Wheel_Rear": [round(v, 4) for v in wheel_rear.matrix_world.translation],
+        },
+        "steering_pivot": [round(v, 4) for v in steer_pivot],
+    }
+
+
 def build_motorcycle_commuter(params: dict[str, Any] | None = None) -> dict[str, Any]:
-    """Build a multi-part commuter motorcycle with separated wheel & steering pivots."""
+    """Build a multi-part commuter or classic cruiser motorcycle with wheel & steering pivots."""
     cfg = params or {}
+    req_text = str(cfg.get("_request_text", "")).lower()
+    style = str(cfg.get("style", "")).lower()
+    if style in {"classic_cruiser", "bullet", "cruiser"} or any(
+        kw in req_text for kw in ("bullet", "enfield", "classic", "cruiser", "350")
+    ):
+        return _build_classic_cruiser(cfg)
     paint_rgba = tuple(cfg.get("paint_color", [0.72, 0.06, 0.05, 1.0]))
     wheel_r = float(cfg.get("wheel_radius_m", 0.305))
     wheelbase = float(cfg.get("wheelbase_m", 1.32))

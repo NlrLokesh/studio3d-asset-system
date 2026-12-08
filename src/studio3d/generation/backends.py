@@ -253,12 +253,16 @@ class HuggingFaceZeroGPUBackend(GenerationBackend):
             valid = [p for p in candidates if p is not None]
             if not valid:
                 return None
+            # Prefer paths that already exist on the local filesystem (e.g., downloaded Gradio files)
+            # over server-relative URL strings like '/static/.../white_mesh.glb'.
+            existing = [p for p in valid if p.is_file() and p.stat().st_size > 0]
+            pool = existing if existing else valid
             if prefer_model:
                 for ext in cls.MODEL_EXTENSIONS:
-                    for p in valid:
+                    for p in pool:
                         if p.suffix.lower() == ext:
                             return p
-            return valid[0]
+            return pool[0]
         return None
 
     @staticmethod

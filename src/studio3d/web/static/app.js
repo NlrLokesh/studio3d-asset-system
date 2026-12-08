@@ -189,12 +189,58 @@ window.runAnalyze = async function () {
   const fd = new FormData(form);
   if (!form.querySelector('input[name="allow_cloud"]').checked) fd.set("allow_cloud", "false");
   const box = document.getElementById("analyze-output");
-  box.textContent = "Analyzing request...";
+  const rwBox = document.getElementById("real-world-matches");
+  box.textContent = "Analyzing request & comparing free real-world CC0 / Wikipedia references...";
+  if (rwBox) rwBox.innerHTML = "";
   try {
     const res = await api("/api/generate/analyze", { method: "POST", body: fd });
-    box.textContent = JSON.stringify(res, null, 2);
+    const rw = res.real_world_matches || {};
+    const summaryPayload = { ...res };
+    delete summaryPayload.real_world_matches;
+    box.textContent = JSON.stringify(summaryPayload, null, 2);
+    if (rwBox) {
+      const ph = (rw.polyhaven_cc0_models || []).slice(0, 3);
+      const sf = (rw.sketchfab_free_references || []).slice(0, 3);
+      const wiki = rw.wikipedia_reference;
+      const mats = (rw.ambientcg_cc0_materials || []).slice(0, 3);
+      rwBox.innerHTML = `
+        <div class="card" style="padding:10px;background:#0d1320;border:1px solid var(--border)">
+          <div style="font-size:12px;font-weight:600;margin-bottom:6px">Real-World Reference &amp; Free CC0 Comparison</div>
+          ${wiki ? `<div style="font-size:11px;margin-bottom:6px"><strong>Wikipedia (${esc(wiki.title)}):</strong> ${esc((wiki.summary || "").slice(0, 220))}... ${wiki.detected_dimensions && wiki.detected_dimensions.length ? `<span class="badge ok">Specs: ${esc(wiki.detected_dimensions.join(", "))}</span>` : ""}</div>` : ""}
+          ${ph.length ? `<div style="font-size:11px;margin-bottom:6px"><strong>Poly Haven CC0 3D Models:</strong> ${ph.map((m) => `<button type="button" class="btn" style="padding:2px 6px;font-size:11px;margin:2px" onclick="importPolyHavenModel('${esc(m.id)}','${esc(m.name)}')">Import ${esc(m.name)} (CC0)</button>`).join("")}</div>` : `<div class="muted" style="font-size:11px;margin-bottom:4px">No exact Poly Haven CC0 model match; use AI Photo-to-3D or classic Blender builder.</div>`}
+          ${mats.length ? `<div class="muted" style="font-size:11px;margin-bottom:4px"><strong>ambientCG CC0 Materials:</strong> ${mats.map((m) => esc(m.id)).join(", ")}</div>` : ""}
+          ${sf.length ? `<div class="muted" style="font-size:11px"><strong>Sketchfab Free Refs:</strong> ${sf.map((s) => `${esc(s.name)} (${s.face_count || "?"} faces)`).join(" • ")}</div>` : ""}
+        </div>`;
+    }
   } catch (err) {
     box.textContent = `Error: ${err.message}`;
+  }
+};
+
+window.importPolyHavenModel = async function (polyhavenId, displayName) {
+  const cat = document.getElementById("f-category")?.value || "PROP";
+  const sub = document.getElementById("f-subtype")?.value || "CC0";
+  const lenVal = document.getElementById("f-length")?.value;
+  const box = document.getElementById("analyze-output");
+  box.textContent = `Downloading real-world CC0 model '${displayName}' (${polyhavenId}) from Poly Haven and refining in Blender 5.3...`;
+  try {
+    const res = await api("/api/ai/import-polyhaven", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        polyhaven_id: polyhavenId,
+        category: cat,
+        subtype: sub,
+        name: displayName,
+        target_length_m: lenVal ? Number(lenVal) : null,
+      }),
+    });
+    box.textContent = JSON.stringify(res, null, 2);
+    await loadHealthAndHome();
+    await loadStudioData();
+    if (res.asset_id) await previewInStudio(res.asset_id);
+  } catch (err) {
+    box.textContent = `Poly Haven import error: ${err.message}`;
   }
 };
 

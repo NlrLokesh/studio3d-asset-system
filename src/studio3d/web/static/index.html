@@ -141,11 +141,15 @@
               </label>
             </div>
             <div class="btn-row">
-              <button type="button" class="btn secondary" onclick="runAnalyze()">1. Analyze Request</button>
+              <button type="button" class="btn secondary" onclick="runAnalyze()">1. Analyze + Compare Real World</button>
               <button type="submit" class="btn primary">2. Generate &amp; Save Asset</button>
             </div>
             <div id="analyze-output" class="output-box" style="margin-top:10px;max-height:170px">
-              Pick a preset or upload photos/.glb, then click <strong>Analyze Request</strong> or <strong>Generate &amp; Save Asset</strong>.
+              Pick a preset or upload photos/.glb, then click <strong>Analyze + Compare Real World</strong> or <strong>Generate &amp; Save Asset</strong>.
+            </div>
+            <div id="real-world-matches" style="margin-top:8px"></div>
+            <div class="muted" style="font-size:11px;margin-top:8px">
+              <strong>Best Photo Input:</strong> Single clear PNG/JPG/WEBP photo (plain backdrop) or clean grid sheet (auto-crops colored profile/3Q view). Callout blueprint diagrams are best sent to <strong>Antigravity</strong> via connected MCP (<code>studio3d mcp</code>).
             </div>
           </form>
 

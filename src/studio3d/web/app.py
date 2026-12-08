@@ -62,6 +62,19 @@ class ConfigPatchBody(BaseModel):
     max_snapshots_to_keep: Optional[int] = None
 
 
+class RealWorldSearchBody(BaseModel):
+    query: str
+    category: str = ""
+
+
+class PolyHavenImportBody(BaseModel):
+    polyhaven_id: str
+    category: str = "PROP"
+    subtype: str = "CC0"
+    name: str
+    target_length_m: Optional[float] = None
+
+
 def _dir_size_bytes(path: Path) -> tuple[int, int]:
     if not path.exists():
         return 0, 0
@@ -210,21 +223,10 @@ def create_app(
         )
         return payload
 
-    class RealWorldSearchBody(BaseModel):
-        query: str
-        category: str = ""
-
     @app.post("/api/ai/real-world-search")
     def api_real_world_search(body: RealWorldSearchBody) -> dict[str, Any]:
         cfg, *_ = _services()
         return compare_real_world_assets(body.query, category=body.category, config=cfg)
-
-    class PolyHavenImportBody(BaseModel):
-        polyhaven_id: str
-        category: str = "PROP"
-        subtype: str = "CC0"
-        name: str
-        target_length_m: Optional[float] = None
 
     @app.post("/api/ai/import-polyhaven")
     def api_import_polyhaven(body: PolyHavenImportBody) -> dict[str, Any]:

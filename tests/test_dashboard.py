@@ -116,10 +116,20 @@ def test_dashboard_all_20_controls_wired_to_real_operations(tmp_path: Path) -> N
     assert client.post("/api/backups/verify", json={"snapshot_name": bk["name"]}).json()["verified"] is True
     assert client.post("/api/backups/restore", json={"snapshot_name": bk["name"]}).json()["status"] == "ok"
 
-    # 9. Config read & patch
+    # 9. Config read & patch + vault-only HF token management + Tripo-stage UI markers
     patched = client.patch("/api/config", json={"log_level": "DEBUG", "max_snapshots_to_keep": 5}).json()
     assert patched["log_level"] == "DEBUG"
     assert patched["backup"]["max_snapshots_to_keep"] == 5
+
+    tok_res = client.post("/api/ai/hf-token", json={"hf_token": "hf_test_vault_only"})
+    assert tok_res.status_code == 200 and tok_res.json()["hf_token_configured"] is True
+    ai_info = client.get("/api/ai/backends").json()
+    assert ai_info["hf_token_configured"] is True
+    assert "hf_test_vault_only" not in json.dumps(ai_info)
+    assert client.post("/api/ai/hf-token", json={"hf_token": ""}).json()["hf_token_configured"] is False
+
+    html_now = client.get("/").text
+    assert "studio-stage-wrap" in html_now and "hf-token-input" in html_now
 
 
 def test_dashboard_background_job_with_laptop_image_upload(tmp_path: Path) -> None:

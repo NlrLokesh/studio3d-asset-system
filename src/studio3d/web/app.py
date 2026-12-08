@@ -21,6 +21,7 @@ from studio3d.core.logging_setup import configure_logging, get_logger
 from studio3d.core.models import JobStatus, LifecycleState, StudioConfig
 from studio3d.core.pipeline import ProductionPipeline
 from studio3d.generation.backends import HuggingFaceZeroGPUBackend
+from studio3d.generation.hf_auth import resolve_hf_token, save_hf_token
 from studio3d.generation.intake import AssetRequest
 from studio3d.generation.real_world_matcher import (
     compare_real_world_assets,
@@ -73,6 +74,10 @@ class PolyHavenImportBody(BaseModel):
     subtype: str = "CC0"
     name: str
     target_length_m: Optional[float] = None
+
+
+class HfTokenBody(BaseModel):
+    hf_token: str = ""
 
 
 def _dir_size_bytes(path: Path) -> tuple[int, int]:
@@ -171,8 +176,15 @@ def create_app(
             "backends": router.list_backend_status(),
             "hf_zerogpu_remaining_sec": hf.get_remaining_quota_sec(cfg),
             "hf_zerogpu_daily_limit_sec": cfg.generation.hf_zerogpu_daily_limit_sec,
+            "hf_token_configured": bool(resolve_hf_token(cfg)),
             "allow_paid_apis": cfg.generation.allow_paid_apis,
         }
+
+    @app.post("/api/ai/hf-token")
+    def api_save_hf_token(body: HfTokenBody) -> dict[str, Any]:
+        cfg, *_ = _services()
+        configured = save_hf_token(cfg, body.hf_token)
+        return {"status": "ok", "hf_token_configured": configured}
 
     @app.post("/api/generate/analyze")
     async def api_generate_analyze(

@@ -156,17 +156,20 @@
             </div>
           </form>
 
-          <!-- RIGHT: LIVE RESULTS & INSTANT 3D PREVIEW -->
-          <div class="card">
-            <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:8px">
-              <h3 style="margin:0">Result Assets in Vault (<span id="studio-count">0</span>)</h3>
+          <!-- RIGHT: TRIPO-STYLE LIVE 3D VIEWPORT & VAULT STRIP -->
+          <div class="card" id="studio-stage-wrap">
+            <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:8px;flex-wrap:wrap;gap:6px">
+              <div>
+                <h3 style="margin:0">3D Studio Stage &amp; Vault (<span id="studio-count">0</span>)</h3>
+                <div class="muted" style="font-size:11px">Drag &amp; drop a photo or .glb onto the 3D stage, or click any asset below.</div>
+              </div>
               <span id="live-job-pill" class="badge">Idle</span>
             </div>
-            <div class="search-bar" style="margin-bottom:10px;padding:8px;background:#10151f;border-radius:8px;border:1px solid var(--border)">
-              <input id="studio-search" placeholder="Instant search (motorcycle, train, VEH-BIKE-000001)..." oninput="renderStudioResults()" />
+            <div id="studio-quick-preview" style="margin-bottom:12px"></div>
+            <div class="search-bar" style="margin-bottom:8px;padding:7px;background:#10151f;border-radius:8px;border:1px solid var(--border)">
+              <input id="studio-search" placeholder="Filter Vault (husky, bullet, train, BLD-HOUSE-000001)..." oninput="renderStudioResults()" />
             </div>
             <div id="studio-results-grid" class="studio-grid"></div>
-            <div id="studio-quick-preview" style="margin-top:12px"></div>
           </div>
         </div>
       </section>
@@ -312,6 +315,16 @@
           <div class="card">
             <h3>AI &amp; Procedural Backends (Free-First)</h3>
             <div id="ai-backends-box"></div>
+            <div style="margin-top:12px;padding-top:10px;border-top:1px solid var(--border)">
+              <h3 style="margin-bottom:6px">Free Hugging Face Token (Unlocks 360° TRELLIS &amp; Multi-View)</h3>
+              <div class="muted" style="font-size:11px;margin-bottom:8px">Stored only inside <code>D:\3DAssetVault\staging\hf_token.json</code> (never saved to Git). Get a ₹0 token at <code>huggingface.co/settings/tokens</code>.</div>
+              <div class="form-row">
+                <input type="password" id="hf-token-input" placeholder="hf_xxxxxxxxxxxxxxxxxxxxxxxxx" style="flex:1" />
+                <button type="button" class="btn primary" onclick="saveHfToken(false)">Save Token</button>
+                <button type="button" class="btn" onclick="saveHfToken(true)">Clear</button>
+              </div>
+              <div id="hf-token-msg" class="muted" style="font-size:11px;margin-top:6px"></div>
+            </div>
             <h3 style="margin-top:16px">Environment Health</h3>
             <div id="health-details" class="kv-list"></div>
           </div>

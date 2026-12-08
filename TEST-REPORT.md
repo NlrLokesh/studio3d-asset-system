@@ -171,3 +171,13 @@ Observed Result: **`22 passed in 84.61s`** (9 Phase 2 + 5 Phase 3 + 3 Phase 4 + 
   - `frogleo/Image-to-3D` live call on `media_1796715529045_352b2e5a.jpg`: auto-selected `r2,c2` colored perspective panel (`450x314`) and returned `hf_raw.obj` (`330,230` bytes) cleanly.
   - `VEH-BIKE-000002` ("Royal Enfield Bullet 350"): `QA-3043B3620F32` `overall_pass: true`, `lifecycle_state: APPROVED`; turnaround PNGs visually verified open-spoke wheels, teardrop tank, engine fins, and peashooter silencer.
   - `studio3d vault audit`: `healthy: true`, `versions_checked: 8`, `files_verified: 146`, `docs/` catalog count `8`, backup `20261208_081210_525492_bullet_and_mcp` verified (`true`).
+
+---
+
+## 15. Tripo-Style Studio, Multi-View AI, Quadriflow Retopo & Vault HF Auth Verification
+
+- **Post-Edit Suites:**
+  - `.\.venv\Scripts\python.exe -m pytest tests/test_generation_router.py tests/test_blender_engine.py tests/test_asset_library.py tests/test_foundation.py tests/test_motorcycle_e2e.py -v`: **`30 passed in 136.25s`** (`0 failed, 0 skipped`), including `test_vault_hf_token_and_multiview_trellis_hunyuan_dispatch` and `test_blender_quadriflow_untextured_obj_passes_lod2_and_material_qa`.
+  - `.\.venv\Scripts\python.exe -m pytest tests/test_dashboard.py tests/test_static_catalog.py -v` (loopback allowed): **`3 passed in 41.99s`** (`0 failed, 0 skipped`), including `/api/ai/hf-token` and dashboard control wiring checks. *(Existing `tests/test_expansion_and_reliability.py` and `tests/test_unity_integration.py` were not re-run in this pass.)*
+- **Live Verification (`v3_raw.obj` Quadriflow Test):**
+  - Direct Blender 5.3 `Quadriflow` test on `v3_raw.obj` completed with `QF_DIRECT_OK: 3456`.

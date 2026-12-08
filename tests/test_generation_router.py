@@ -19,6 +19,7 @@ from studio3d.generation.backends import (
     HuggingFaceZeroGPUBackend,
     LocalTripoSRBackend,
 )
+from studio3d.generation.hf_auth import resolve_hf_token, save_hf_token
 from studio3d.generation.image_prep import prepare_reference_image
 from studio3d.generation.intake import AssetRequest
 from studio3d.generation.real_world_matcher import compare_real_world_assets
@@ -385,3 +386,71 @@ def test_real_world_compare_and_mcp_server_roundtrip(tmp_path: Path) -> None:
     rw = compare_real_world_assets("Royal Enfield Bullet 350", category="VEH", config=cfg, allow_network=False)
     assert rw["query"] == "Royal Enfield Bullet 350"
     assert "bullet" in rw["tokens"]
+
+
+def test_vault_hf_token_and_multiview_trellis_hunyuan_dispatch(tmp_path: Path) -> None:
+    cfg = load_config(
+        overrides={
+            "vault_root": str(tmp_path / "vault"),
+            "log_dir": str(tmp_path / "logs"),
+            "generation": {"prefer_offline_fallback": False, "hf_zerogpu_daily_limit_sec": 300},
+        }
+    )
+    assert resolve_hf_token(cfg) is None
+    assert save_hf_token(cfg, "hf_demo_vault_token") is True
+    assert resolve_hf_token(cfg) == "hf_demo_vault_token"
+    save_hf_token(cfg, "")
+    assert resolve_hf_token(cfg) is None
+
+    imgs = [
+        _make_png(tmp_path / "front.png"),
+        _make_png(tmp_path / "side.png"),
+        _make_png(tmp_path / "back.png"),
+    ]
+    out_glb = tmp_path / "mv_out.glb"
+    out_glb.write_bytes(b"glTF-MV")
+    seen_calls: list[tuple[str, str, dict]] = []
+
+    class _MVClient:
+        def __init__(self, space_id: str, fail_trellis: bool = False) -> None:
+            self.space_id = space_id
+            self.fail_trellis = fail_trellis
+
+        def predict(self, *args, api_name=None, **kwargs):
+            seen_calls.append((self.space_id, str(api_name), dict(kwargs)))
+            if self.space_id == "trellis-community/TRELLIS":
+                if api_name == "/start_session":
+                    return None
+                if api_name == "/preprocess_image":
+                    return {"path": str(imgs[0])}
+                if api_name == "/preprocess_images":
+                    return [{"path": str(imgs[1])}, {"path": str(imgs[2])}]
+                if api_name == "/generate_and_extract_glb":
+                    if self.fail_trellis:
+                        raise RuntimeError("TRELLIS busy")
+                    assert len(kwargs.get("multiimages", [])) == 2
+                    return (str(out_glb), str(out_glb), str(out_glb))
+            elif self.space_id == "tencent/Hunyuan3D-2mv":
+                if api_name == "/generation_all":
+                    assert kwargs.get("mv_image_front") is not None
+                    assert kwargs.get("mv_image_left") is not None
+                    assert kwargs.get("mv_image_back") is not None
+                    return (str(out_glb), str(out_glb), "<html></html>", {}, 1234)
+            raise AssertionError(f"Unexpected {self.space_id} {api_name}")
+
+    req = AssetRequest(
+        category="ANIM",
+        subtype="DOG",
+        name="MultiView Dog",
+        reference_images=imgs,
+        view_angles=["front", "side", "back"],
+    )
+    hf1 = HuggingFaceZeroGPUBackend(client_factory=lambda sp: _MVClient(sp, fail_trellis=False))
+    _, r1 = GenerationRouter(cfg, backends=[hf1]).generate(req, tmp_path / "mv1")
+    assert r1.ai_model_name == "trellis-community/TRELLIS"
+    assert any(ep == "/preprocess_images" for _, ep, _ in seen_calls)
+
+    seen_calls.clear()
+    hf2 = HuggingFaceZeroGPUBackend(client_factory=lambda sp: _MVClient(sp, fail_trellis=True))
+    _, r2 = GenerationRouter(cfg, backends=[hf2]).generate(req, tmp_path / "mv2")
+    assert r2.ai_model_name == "tencent/Hunyuan3D-2mv"

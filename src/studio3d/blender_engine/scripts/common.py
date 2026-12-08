@@ -132,8 +132,30 @@ def clean_mesh(obj: bpy.types.Object, merge_distance: float = 0.0005) -> int:
     return non_manifold
 
 
+def quad_remesh_meshes(mesh_objs: list[bpy.types.Object], target_quads: int = 3400) -> bool:
+    """Retopologize untextured meshes with Blender Quadriflow for smooth manifold quad loops."""
+    remeshed_any = False
+    for obj in mesh_objs:
+        if obj.type != "MESH" or len(obj.data.polygons) < 40:
+            continue
+        _select_only([obj])
+        per_obj_target = max(400, target_quads // max(1, len(mesh_objs)))
+        try:
+            bpy.ops.object.quadriflow_remesh(
+                target_faces=per_obj_target,
+                use_preserve_sharp=True,
+                preserve_attributes=True,
+                smooth_normals=True,
+            )
+            remeshed_any = True
+        except Exception:
+            # Skip safely on tiny open-sheet/degenerate meshes without aborting the job.
+            pass
+    return remeshed_any
+
+
 def decimate_to_budget(mesh_objs: list[bpy.types.Object], max_tris: int) -> int:
-    """Apply collapse decimation proportionally across mesh objects until under max_tris."""
+    """Apply progressive collapse + planar dissolve decimation until under max_tris."""
     current = count_triangles(mesh_objs)
     for _ in range(3):
         if current <= max_tris or current == 0:
@@ -149,6 +171,24 @@ def decimate_to_budget(mesh_objs: list[bpy.types.Object], max_tris: int) -> int:
         if after >= current:
             break
         current = after
+
+    # Fallback planar dissolve + collapse if non-manifold edges stalled Collapse decimate
+    if current > max_tris and current > 0:
+        for obj in mesh_objs:
+            mod_p = obj.modifiers.new(name="PlanarDecimate", type="DECIMATE")
+            mod_p.decimate_type = "DISSOLVE"
+            mod_p.angle_limit = math.radians(14.0)
+            apply_all_modifiers(obj)
+        current = count_triangles(mesh_objs)
+        if current > max_tris:
+            ratio = max(0.05, min(1.0, (max_tris * 0.90) / float(current)))
+            for obj in mesh_objs:
+                mod = obj.modifiers.new(name="BudgetDecimate2", type="DECIMATE")
+                mod.decimate_type = "COLLAPSE"
+                mod.ratio = ratio
+                mod.use_collapse_triangulate = True
+                apply_all_modifiers(obj)
+            current = count_triangles(mesh_objs)
     return current
 
 

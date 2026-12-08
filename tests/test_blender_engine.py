@@ -121,3 +121,56 @@ def test_blender_import_glb_and_batch_processing(tmp_path: Path) -> None:
     assert abs(imported_report["dimensions_m"]["min_z_m"]) <= 0.02
     passed, checks = validate_blender_output(imported_report, cfg)
     assert passed is True, f"Imported QA failed: {checks}"
+
+
+def test_blender_quadriflow_untextured_obj_passes_lod2_and_material_qa(tmp_path: Path) -> None:
+    import subprocess
+    cfg = load_config(overrides={"vault_root": str(tmp_path / "vault"), "log_dir": str(tmp_path / "logs")})
+    runner = BlenderRunner(cfg)
+
+    # Export a dense untextured OBJ (ico sphere subdivisions=4 = 5,120 tris, 0 materials)
+    raw_obj = tmp_path / "dense_untextured.obj"
+    subprocess.run(
+        [
+            str(cfg.blender_exe),
+            "--background",
+            "--factory-startup",
+            "--python-exit-code",
+            "1",
+            "--python-expr",
+            (
+                "import bpy; bpy.ops.wm.read_factory_settings(use_empty=True); "
+                "bpy.ops.mesh.primitive_ico_sphere_add(subdivisions=4, radius=0.5); "
+                f"bpy.ops.wm.obj_export(filepath=r'{raw_obj}', export_materials=False)"
+            ),
+        ],
+        check=True,
+        capture_output=True,
+        text=True,
+    )
+    assert raw_obj.is_file()
+
+    out_dir = tmp_path / "qf_out"
+    qf_report = runner.run_job(
+        {
+            "mode": "import",
+            "category": "PROP",
+            "subtype": "DISPLAY",
+            "asset_name": "PROP-QF-TEST",
+            "input_path": str(raw_obj),
+            "output_dir": str(out_dir),
+            "target_length_m": 0.9,
+            "params": {"quad_retopo": True},
+            "bake_textures": True,
+            "bake_resolution": 128,
+            "bake_samples": 4,
+            "preview_size": 128,
+            "budgets": cfg.android_budgets["prop"].model_dump(),
+        },
+        timeout_sec=120,
+    )
+    assert qf_report["material_count"] == 1
+    assert qf_report["polycount"]["lod0"] <= cfg.android_budgets["prop"].lod0_max_tris
+    assert qf_report["polycount"]["lod2"] <= cfg.android_budgets["prop"].lod2_max_tris
+    passed, checks = validate_blender_output(qf_report, cfg)
+    assert passed is True, f"Quadriflow/LOD2 QA failed: {checks}"

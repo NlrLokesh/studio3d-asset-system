@@ -139,7 +139,7 @@ window.renderStudioResults = function () {
   });
   const grid = document.getElementById("studio-results-grid");
   grid.innerHTML = filtered.map((a) => `
-    <div class="studio-card" onclick="previewInStudio('${esc(a.asset_id)}')">
+    <div class="studio-card ${a.asset_id === currentStudioPreviewId ? "active" : ""}" onclick="previewInStudio('${esc(a.asset_id)}')">
       <div style="display:flex;justify-content:space-between;align-items:center">
         <strong style="font-size:12px">${esc(a.asset_id)}</strong>
         <span class="badge ${a.approved_version ? "ok" : "warn"}">${esc(a.approved_version || a.current_version || "DRAFT")}</span>
@@ -156,24 +156,47 @@ window.renderStudioResults = function () {
 
 window.previewInStudio = async function (assetId) {
   currentStudioPreviewId = assetId;
+  document.querySelectorAll(".studio-card").forEach((el) => {
+    el.classList.toggle("active", el.textContent.includes(assetId));
+  });
   const box = document.getElementById("studio-quick-preview");
   try {
     const d = await api(`/api/assets/${encodeURIComponent(assetId)}`);
     const a = d.asset, v = d.version;
     const previews = d.files.filter((f) => f.role === "preview");
     const refs = d.files.filter((f) => f.role === "ref_image");
+    const glbFile = d.files.find((f) => f.role === "glb");
+    const glbUrl = glbFile
+      ? `/api/assets/${encodeURIComponent(a.asset_id)}/versions/${encodeURIComponent(v.version_tag)}/file?rel_path=${encodeURIComponent(glbFile.rel_path)}`
+      : null;
+    const dims = v.dimensions_json || {};
+    const dimStr = dims.length_y_m ? `${dims.width_x_m} × ${dims.length_y_m} × ${dims.height_z_m} m` : "—";
     box.innerHTML = `
-      <div style="border-top:1px solid var(--border);padding-top:10px">
-        <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:6px;flex-wrap:wrap;gap:6px">
-          <span><strong>${esc(a.asset_id)}</strong> — ${esc(a.name)} (${v.polycount_lod0 ?? "?"} tris • ${esc(v.generation_method)})</span>
-          <button class="btn" onclick="openInInspector('${esc(a.asset_id)}')">Open 3D Viewer &amp; Export</button>
+      <div>
+        <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:8px;flex-wrap:wrap;gap:6px">
+          <div>
+            <strong>${esc(a.asset_id)}</strong> — ${esc(a.name)}
+            <span class="badge ${v.lifecycle_state === "APPROVED" ? "ok" : "warn"}">${esc(v.version_tag)} • ${esc(v.lifecycle_state)}</span>
+          </div>
+          <button class="btn" onclick="openInInspector('${esc(a.asset_id)}')">Full Inspector &amp; Export</button>
         </div>
+        <div class="stage-toolbar" id="studio-stage-toolbar">
+          <button type="button" class="btn active-mode" data-mode="textured">Textured</button>
+          <button type="button" class="btn" data-mode="clay">Clay</button>
+          <button type="button" class="btn" data-mode="wireframe">Wireframe</button>
+          <button type="button" class="btn" data-toggle="spin">Auto-Spin: Off</button>
+          <button type="button" class="btn active-mode" data-toggle="grid">Grid: On</button>
+          <button type="button" class="btn" data-toggle="reset">Reset View</button>
+          <span class="muted" style="font-size:11px;margin-left:auto">${v.polycount_lod0 ?? "?"} tris • ${esc(dimStr)} • ${esc(v.ai_model_name || v.generation_method)}</span>
+        </div>
+        <div class="studio-stage-viewport" id="studio-3d-stage"><div class="viewer-3d-status">Loading interactive 3D stage...</div></div>
         ${refs.length && v.generation_method === "blender_parametric" ? `<div style="padding:6px 8px;margin-bottom:6px;border-radius:6px;background:rgba(245,158,11,0.14);border:1px solid #d97706;color:#fbbf24;font-size:12px">Warning: Generic offline template (<code>blender_parametric</code>), NOT built from your uploaded photo. Use <strong>HF ZeroGPU Photo-to-3D</strong> for custom photo shapes.</div>` : ""}
-        ${refs.length ? `<div class="muted" style="font-size:11px;margin-bottom:6px">Saved reference photo(s): ${refs.map((r) => esc(r.rel_path)).join(", ")} | AI: ${esc(v.ai_model_name || v.generation_method)}</div>` : ""}
+        ${refs.length ? `<div class="muted" style="font-size:11px;margin-bottom:6px">Reference: ${refs.map((r) => esc(r.rel_path)).join(", ")} | AI: ${esc(v.ai_model_name || v.generation_method)}</div>` : ""}
         <div class="preview-grid">
           ${previews.map((p) => `<img src="/api/assets/${encodeURIComponent(a.asset_id)}/versions/${encodeURIComponent(v.version_tag)}/file?rel_path=${encodeURIComponent(p.rel_path)}" alt="preview" />`).join("")}
         </div>
       </div>`;
+    init3DViewer(document.getElementById("studio-3d-stage"), glbUrl, document.getElementById("studio-stage-toolbar"));
   } catch (err) {
     box.textContent = err.message;
   }
@@ -319,7 +342,7 @@ window.searchAssets = async function () {
   `).join("") || `<div class="muted">No matching assets found.</div>`;
 };
 
-async function init3DViewer(container, glbUrl) {
+async function init3DViewer(container, glbUrl, toolbarEl = null) {
   const statusEl = container.querySelector(".viewer-3d-status");
   if (!glbUrl) {
     statusEl.textContent = "No GLB mesh in this version — showing Blender turnaround renders below.";
@@ -330,32 +353,103 @@ async function init3DViewer(container, glbUrl) {
     const { OrbitControls } = await import("https://unpkg.com/three@0.170.0/examples/jsm/controls/OrbitControls.js");
     const { GLTFLoader } = await import("https://unpkg.com/three@0.170.0/examples/jsm/loaders/GLTFLoader.js");
 
-    const w = container.clientWidth || 540;
-    const h = container.clientHeight || 260;
+    const w = container.clientWidth || 560;
+    const h = container.clientHeight || 350;
     const scene = new THREE.Scene();
     scene.background = new THREE.Color(0x0b0f17);
-    const camera = new THREE.PerspectiveCamera(45, w / h, 0.05, 100);
-    camera.position.set(2.3, 1.4, 2.3);
+    const camera = new THREE.PerspectiveCamera(42, w / h, 0.05, 100);
+    camera.position.set(2.2, 1.35, 2.2);
 
     const renderer = new THREE.WebGLRenderer({ antialias: true });
+    renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
     renderer.setSize(w, h);
     container.insertBefore(renderer.domElement, statusEl);
 
     const controls = new OrbitControls(camera, renderer.domElement);
     controls.enableDamping = true;
+    controls.autoRotate = false;
+    controls.autoRotateSpeed = 2.0;
 
-    scene.add(new THREE.HemisphereLight(0xffffff, 0x334155, 1.3));
-    const dir = new THREE.DirectionalLight(0xffffff, 1.8);
-    dir.position.set(4, 6, 4);
-    scene.add(dir);
+    scene.add(new THREE.HemisphereLight(0xffffff, 0x334155, 1.4));
+    const keyLight = new THREE.DirectionalLight(0xffffff, 1.9);
+    keyLight.position.set(4, 6, 4);
+    scene.add(keyLight);
+    const rimLight = new THREE.DirectionalLight(0x93c5fd, 0.9);
+    rimLight.position.set(-4, 3, -4);
+    scene.add(rimLight);
+
+    const gridHelper = new THREE.GridHelper(4, 16, 0x3b82f6, 0x1e293b);
+    scene.add(gridHelper);
+
+    const meshOriginals = [];
+    const clayMat = new THREE.MeshStandardMaterial({ color: 0xcbd5e1, roughness: 0.55, metalness: 0.1 });
+    let fitDist = 2.4;
 
     const loader = new GLTFLoader();
     loader.load(glbUrl, (gltf) => {
       const box = new THREE.Box3().setFromObject(gltf.scene);
-      gltf.scene.position.sub(box.getCenter(new THREE.Vector3()));
+      const size = box.getSize(new THREE.Vector3());
+      const center = box.getCenter(new THREE.Vector3());
+      gltf.scene.position.x -= center.x;
+      gltf.scene.position.z -= center.z;
+      gltf.scene.position.y -= box.min.y;
+      gltf.scene.traverse((child) => {
+        if (child.isMesh) {
+          meshOriginals.push({ mesh: child, mat: child.material });
+        }
+      });
       scene.add(gltf.scene);
-      statusEl.textContent = "Interactive 3D GLB Preview (drag to orbit, scroll to zoom)";
+      fitDist = Math.max(size.length() * 1.15, 1.2);
+      camera.position.set(fitDist * 0.72, Math.max(size.y * 0.75, fitDist * 0.45), fitDist * 0.72);
+      controls.target.set(0, size.y * 0.45, 0);
+      controls.update();
+      statusEl.textContent = "Interactive 3D Stage (drag to orbit, scroll to zoom)";
     });
+
+    if (toolbarEl) {
+      toolbarEl.querySelectorAll("[data-mode]").forEach((btn) => {
+        btn.onclick = () => {
+          const mode = btn.getAttribute("data-mode");
+          toolbarEl.querySelectorAll("[data-mode]").forEach((b) => b.classList.remove("active-mode"));
+          btn.classList.add("active-mode");
+          meshOriginals.forEach(({ mesh, mat }) => {
+            if (mode === "clay") {
+              clayMat.wireframe = false;
+              mesh.material = clayMat;
+            } else if (mode === "wireframe") {
+              clayMat.wireframe = true;
+              mesh.material = clayMat;
+            } else {
+              mesh.material = mat;
+              if (mat && "wireframe" in mat) mat.wireframe = false;
+            }
+          });
+        };
+      });
+      const spinBtn = toolbarEl.querySelector('[data-toggle="spin"]');
+      if (spinBtn) {
+        spinBtn.onclick = () => {
+          controls.autoRotate = !controls.autoRotate;
+          spinBtn.textContent = `Auto-Spin: ${controls.autoRotate ? "On" : "Off"}`;
+          spinBtn.classList.toggle("active-mode", controls.autoRotate);
+        };
+      }
+      const gridBtn = toolbarEl.querySelector('[data-toggle="grid"]');
+      if (gridBtn) {
+        gridBtn.onclick = () => {
+          gridHelper.visible = !gridHelper.visible;
+          gridBtn.textContent = `Grid: ${gridHelper.visible ? "On" : "Off"}`;
+          gridBtn.classList.toggle("active-mode", gridHelper.visible);
+        };
+      }
+      const resetBtn = toolbarEl.querySelector('[data-toggle="reset"]');
+      if (resetBtn) {
+        resetBtn.onclick = () => {
+          camera.position.set(fitDist * 0.72, fitDist * 0.45, fitDist * 0.72);
+          controls.update();
+        };
+      }
+    }
 
     function animate() {
       if (!document.body.contains(renderer.domElement)) { renderer.dispose(); return; }
@@ -594,6 +688,7 @@ window.loadConfigAndAI = async function () {
   const [ai, cfg] = await Promise.all([api("/api/ai/backends"), api("/api/config")]);
   document.getElementById("ai-backends-box").innerHTML =
     `<div class="kv-row"><span class="kv-k">HF ZeroGPU Free Quota Remaining</span><span>${ai.hf_zerogpu_remaining_sec} / ${ai.hf_zerogpu_daily_limit_sec} sec today</span></div>` +
+    `<div class="kv-row"><span class="kv-k">HF Token Status (Vault-Only)</span><span class="badge ${ai.hf_token_configured ? "ok" : "warn"}">${ai.hf_token_configured ? "Configured" : "Not Set"}</span></div>` +
     Object.entries(ai.backends).map(([name, info]) => `
       <div class="kv-row">
         <span><strong>${esc(name)}</strong> <span class="badge">${info.is_cloud ? "Cloud" : "Local"}</span> (${esc(info.license)})</span>
@@ -628,6 +723,56 @@ document.getElementById("cfg-form").addEventListener("submit", async (e) => {
   });
   document.getElementById("cfg-save-msg").textContent = "Configuration saved.";
 });
+
+window.saveHfToken = async function (clear = false) {
+  const inp = document.getElementById("hf-token-input");
+  const msg = document.getElementById("hf-token-msg");
+  const val = clear ? "" : (inp?.value || "").trim();
+  const res = await api("/api/ai/hf-token", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ hf_token: val }),
+  });
+  if (clear && inp) inp.value = "";
+  if (msg) msg.textContent = res.hf_token_configured ? "HF token saved safely inside Vault." : "HF token cleared.";
+  loadConfigAndAI();
+};
+
+const stageWrap = document.getElementById("studio-stage-wrap");
+if (stageWrap) {
+  stageWrap.addEventListener("dragover", (e) => {
+    e.preventDefault();
+    const vp = document.getElementById("studio-3d-stage");
+    if (vp) vp.classList.add("drag-over");
+  });
+  stageWrap.addEventListener("dragleave", () => {
+    const vp = document.getElementById("studio-3d-stage");
+    if (vp) vp.classList.remove("drag-over");
+  });
+  stageWrap.addEventListener("drop", (e) => {
+    e.preventDefault();
+    const vp = document.getElementById("studio-3d-stage");
+    if (vp) vp.classList.remove("drag-over");
+    const dropped = Array.from(e.dataTransfer?.files || []);
+    if (!dropped.length) return;
+    const modelFiles = dropped.filter((f) => /\.(glb|gltf|obj|fbx)$/i.test(f.name));
+    const imgFiles = dropped.filter((f) => /\.(png|jpe?g|webp)$/i.test(f.name));
+    if (modelFiles.length && document.getElementById("f-ext-model")) {
+      const dt = new DataTransfer();
+      dt.items.add(modelFiles[0]);
+      document.getElementById("f-ext-model").files = dt.files;
+      document.getElementById("f-backend").value = "external_import";
+    }
+    if (imgFiles.length && document.getElementById("f-images")) {
+      const dt = new DataTransfer();
+      imgFiles.slice(0, 4).forEach((f) => dt.items.add(f));
+      document.getElementById("f-images").files = dt.files;
+      if (!modelFiles.length) document.getElementById("f-backend").value = "hf_zerogpu";
+    }
+    const out = document.getElementById("analyze-output");
+    if (out) out.textContent = `Loaded ${dropped.length} dropped file(s) into Factory. Set name/length and click Generate & Save Asset.`;
+  });
+}
 
 window.refreshAll = async function () {
   await Promise.all([loadHealthAndHome(), loadStudioData()]);

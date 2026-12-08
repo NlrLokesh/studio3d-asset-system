@@ -17,6 +17,7 @@ from pydantic import BaseModel, Field
 from studio3d.core.exceptions import JobExecutionError
 from studio3d.core.logging_setup import get_logger
 from studio3d.core.models import StudioConfig
+from studio3d.generation.hf_auth import resolve_hf_token
 from studio3d.generation.image_prep import prepare_reference_image
 from studio3d.generation.intake import AssetRequest, IntakeAnalysis
 
@@ -158,6 +159,7 @@ class HuggingFaceZeroGPUBackend(GenerationBackend):
     source_license = "MIT"
     DEFAULT_SPACES: tuple[str, ...] = (
         "trellis-community/TRELLIS",
+        "tencent/Hunyuan3D-2mv",
         "TencentARC/InstantMesh",
         "frogleo/Image-to-3D",
     )
@@ -224,9 +226,9 @@ class HuggingFaceZeroGPUBackend(GenerationBackend):
         if importlib.util.find_spec("gradio_client") is None:
             return False, "Optional dependency 'gradio_client' is not installed"
         auth_note = (
-            "HF_TOKEN detected"
-            if os.environ.get("HF_TOKEN")
-            else "anonymous IP limit (set HF_TOKEN env var for more free daily ZeroGPU quota)"
+            "HF_TOKEN configured"
+            if resolve_hf_token(config)
+            else "anonymous IP limit (save free HF_TOKEN in Tab 7 for 360° TRELLIS/Hunyuan3D-2mv)"
         )
         return True, f"Hugging Face ZeroGPU adapter ready ({' -> '.join(self.space_candidates)}; {auth_note})"
 
@@ -289,23 +291,86 @@ class HuggingFaceZeroGPUBackend(GenerationBackend):
         except Exception as exc:
             logger.debug("Optional /start_session skipped: %s", exc)
 
-    def _run_trellis_community(self, client: Any, img_path: Path) -> Any:
-        """Invoke trellis-community/TRELLIS (~120s free ZeroGPU budget) and return GLB output."""
+    def _run_trellis_community(
+        self,
+        client: Any,
+        img_path: Path,
+        extra_images: Optional[list[Path]] = None,
+        view_angles: Optional[list[str]] = None,
+    ) -> Any:
+        """Invoke trellis-community/TRELLIS (single or multi-image) and return GLB output."""
         self._try_start_session(client)
         prep_raw = client.predict(image=self._wrap_file(img_path), api_name="/preprocess_image")
         prep_path = self._extract_file_path(prep_raw, prefer_model=False)
         active_img = prep_path if (prep_path is not None and prep_path.is_file()) else img_path
 
+        multiimages_payload: list[dict[str, Any]] = []
+        if extra_images:
+            gallery_in = [{"image": self._wrap_file(p), "caption": None} for p in extra_images[:3]]
+            try:
+                prep_multi = client.predict(images=gallery_in, api_name="/preprocess_images")
+                if isinstance(prep_multi, list):
+                    for item in prep_multi:
+                        ep = self._extract_file_path(item, prefer_model=False)
+                        if ep is not None and ep.is_file():
+                            multiimages_payload.append({"image": self._wrap_file(ep), "caption": None})
+            except Exception as exc:
+                logger.debug("TRELLIS /preprocess_images skipped (%s); falling back to single image", exc)
+
         return client.predict(
             image=self._wrap_file(active_img),
+            multiimages=multiimages_payload,
             seed=0,
             ss_guidance_strength=7.5,
             ss_sampling_steps=12,
             slat_guidance_strength=3.0,
             slat_sampling_steps=12,
+            multiimage_algo="stochastic",
             mesh_simplify=0.95,
             texture_size=1024,
             api_name="/generate_and_extract_glb",
+        )
+
+    def _run_hunyuan2mv(
+        self,
+        client: Any,
+        img_path: Path,
+        extra_images: Optional[list[Path]] = None,
+        view_angles: Optional[list[str]] = None,
+    ) -> Any:
+        """Invoke tencent/Hunyuan3D-2mv multi-view textured GLB generator."""
+        all_imgs = [img_path, *(extra_images or [])]
+        views = [v.strip().lower() for v in (view_angles or [])]
+        slots: dict[str, Optional[Path]] = {"front": None, "back": None, "left": None, "right": None}
+        unassigned: list[Path] = []
+        for idx, p in enumerate(all_imgs):
+            v = views[idx] if idx < len(views) else ""
+            if "front" in v and slots["front"] is None:
+                slots["front"] = p
+            elif "back" in v or "rear" in v and slots["back"] is None:
+                slots["back"] = p
+            elif ("left" in v or "side" in v) and slots["left"] is None:
+                slots["left"] = p
+            elif "right" in v and slots["right"] is None:
+                slots["right"] = p
+            else:
+                unassigned.append(p)
+        for slot_name in ("front", "left", "back", "right"):
+            if slots[slot_name] is None and unassigned:
+                slots[slot_name] = unassigned.pop(0)
+        hero = slots["front"] or img_path
+        return client.predict(
+            image=self._wrap_file(hero),
+            mv_image_front=self._wrap_file(slots["front"]) if slots["front"] else None,
+            mv_image_back=self._wrap_file(slots["back"]) if slots["back"] else None,
+            mv_image_left=self._wrap_file(slots["left"]) if slots["left"] else None,
+            mv_image_right=self._wrap_file(slots["right"]) if slots["right"] else None,
+            steps=15,
+            guidance_scale=5.0,
+            seed=1234,
+            octree_resolution=256,
+            check_box_rembg=True,
+            api_name="/generation_all",
         )
 
     def _run_instantmesh(self, client: Any, img_path: Path) -> Any:
@@ -402,7 +467,15 @@ class HuggingFaceZeroGPUBackend(GenerationBackend):
             logger.warning("TripoSG texture pass skipped (%s); using untextured mesh", exc)
         return mesh_path
 
-    def _invoke_space(self, target_space: str, img_path: Path, download_dir: Path) -> Optional[Path]:
+    def _invoke_space(
+        self,
+        target_space: str,
+        img_path: Path,
+        download_dir: Path,
+        config: Optional[StudioConfig] = None,
+        extra_images: Optional[list[Path]] = None,
+        view_angles: Optional[list[str]] = None,
+    ) -> Optional[Path]:
         """Connect to one HF Space and execute its schema-appropriate Image-to-3D call."""
         if self.client_factory is not None:
             client = self.client_factory(target_space)
@@ -410,23 +483,25 @@ class HuggingFaceZeroGPUBackend(GenerationBackend):
             from gradio_client import Client  # type: ignore[import-not-found]
 
             download_dir.mkdir(parents=True, exist_ok=True)
-            hf_token = os.environ.get("HF_TOKEN") or None
+            hf_token = resolve_hf_token(config)
             client = Client(target_space, token=hf_token, download_files=str(download_dir))
 
         if not self._supports_api_name(client):
             raw = client.predict(str(img_path))
             return self._extract_file_path(raw, prefer_model=True)
 
-        runners = {
-            "trellis-community/TRELLIS": self._run_trellis_community,
-            "TencentARC/InstantMesh": self._run_instantmesh,
-            "frogleo/Image-to-3D": self._run_frogleo_image_to_3d,
-            "microsoft/TRELLIS.2": self._run_trellis2,
-            "VAST-AI/TripoSG": self._run_triposg,
-        }
-        runner = runners.get(target_space)
-        if runner is not None:
-            raw = runner(client, img_path)
+        if target_space == "trellis-community/TRELLIS":
+            raw = self._run_trellis_community(client, img_path, extra_images=extra_images, view_angles=view_angles)
+        elif target_space == "tencent/Hunyuan3D-2mv":
+            raw = self._run_hunyuan2mv(client, img_path, extra_images=extra_images, view_angles=view_angles)
+        elif target_space == "TencentARC/InstantMesh":
+            raw = self._run_instantmesh(client, img_path)
+        elif target_space == "frogleo/Image-to-3D":
+            raw = self._run_frogleo_image_to_3d(client, img_path)
+        elif target_space == "microsoft/TRELLIS.2":
+            raw = self._run_trellis2(client, img_path)
+        elif target_space == "VAST-AI/TripoSG":
+            raw = self._run_triposg(client, img_path)
         else:
             raw = client.predict(image=self._wrap_file(img_path), api_name="/predict")
         return self._extract_file_path(raw, prefer_model=True)
@@ -445,16 +520,29 @@ class HuggingFaceZeroGPUBackend(GenerationBackend):
             raise JobExecutionError("hf_zerogpu requires at least one reference image")
 
         staging_dir.mkdir(parents=True, exist_ok=True)
-        prepared = prepare_reference_image(request.reference_images[0], staging_dir / "prep")
+        prep_dir = staging_dir / "prep"
+        prepared_list = [prepare_reference_image(p, prep_dir) for p in request.reference_images]
+        prepared = prepared_list[0]
         primary_img = prepared.path
+        extra_imgs = [pr.path for pr in prepared_list[1:]]
         download_dir = staging_dir / "hf_downloads"
         errors: list[str] = []
         used_space: Optional[str] = None
         out_path: Optional[Path] = None
 
         for target_space in self.space_candidates:
+            # Hunyuan3D-2mv only improves on multi-view input; skip it when only 1 single photo is supplied.
+            if target_space == "tencent/Hunyuan3D-2mv" and not extra_imgs and self.client_factory is None:
+                continue
             try:
-                candidate = self._invoke_space(target_space, primary_img, download_dir)
+                candidate = self._invoke_space(
+                    target_space,
+                    primary_img,
+                    download_dir,
+                    config=config,
+                    extra_images=extra_imgs,
+                    view_angles=request.view_angles,
+                )
                 if candidate is None or not candidate.is_file() or candidate.stat().st_size == 0:
                     raise JobExecutionError(f"Space returned invalid or empty model file: {candidate}")
                 out_path = candidate

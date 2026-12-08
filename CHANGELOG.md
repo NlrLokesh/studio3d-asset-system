@@ -182,3 +182,17 @@ All notable project milestones, architectural decisions, and phase completions a
 - Fixed `_extract_file_path` in `src/studio3d/generation/backends.py` to prefer existing downloaded files (e.g. `frogleo/Image-to-3D` `.obj`) over server-relative `/static/...` URL strings.
 - Upgraded `src/studio3d/generation/image_prep.py` to score all multi-row turnaround cells by chroma/contrast so colored profile/3Q panels are chosen instead of gray wireframes.
 - Cleaned up `VEH-BIKE-000002..000007` test runs and rebuilt `VEH-BIKE-000002` ("Royal Enfield Bullet 350", `2.145m`, `QA PASS`, `v001 APPROVED`, `8` approved assets total in Vault and `docs/`).
+
+---
+
+## [0.9.6] - 2026-12-08 — Tripo-Style Studio Stage, Multi-View AI, Quadriflow Retopo & Vault HF Auth
+
+### Added
+- Implemented vault-only Hugging Face token manager (`src/studio3d/generation/hf_auth.py` with `resolve_hf_token` and `save_hf_token`) storing credentials strictly under `<vault_root>/staging/hf_token.json` so no token ever enters Git.
+- Added `/api/ai/hf-token` (`HfTokenBody` in `src/studio3d/web/app.py`) and surfaced `hf_token_configured` on `/api/ai/backends`.
+- Upgraded `HuggingFaceZeroGPUBackend` (`src/studio3d/generation/backends.py`) with `DEFAULT_SPACES = ("trellis-community/TRELLIS", "tencent/Hunyuan3D-2mv", "TencentARC/InstantMesh", "frogleo/Image-to-3D")` and true multi-view inference (`_run_trellis_community` via `/preprocess_images` + `multiimages`; `_run_hunyuan2mv` via `/generation_all` front/back/left/right slots).
+- Added Tripo-style viewport-first 3D Studio UI (`src/studio3d/web/static/{styles.css, index.html, app.js}`) featuring the `#studio-stage-wrap` / `#studio-3d-stage` `350px` canvas (`Textured`, `Clay`, `Wireframe`, `Auto-Spin`, `Grid`, `Reset View`), drag-and-drop photo/GLB upload, and Tab 7 `#hf-token-input` (`saveHfToken()`).
+
+### Fixed
+- Added Blender 5.3 `Quadriflow` retopology (`quad_remesh_meshes` using `bpy.ops.object.quadriflow_remesh` in `src/studio3d/blender_engine/scripts/common.py`) for untextured (`0`-material) `.obj` imports in `pipeline_worker.py`, eliminating blocky silhouettes while smoothing normals.
+- Added planar dissolve (`DISSOLVE`) fallback inside `decimate_to_budget` (`src/studio3d/blender_engine/scripts/common.py`) so `LOD2` reliably meets strict triangle budgets.

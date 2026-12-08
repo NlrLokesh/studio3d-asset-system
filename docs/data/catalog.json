@@ -1,7 +1,45 @@
 {
-  "generated_at": "2026-12-07T20:06:29.145396+00:00",
-  "asset_count": 6,
+  "generated_at": "2026-12-08T05:28:49.533533+00:00",
+  "asset_count": 7,
   "assets": [
+    {
+      "asset_id": "ANIM-DOG-000001",
+      "asset_uuid": "798da6bc-5c71-4038-814c-f265e3b8e448",
+      "name": "Siberian Husky Puppy",
+      "description": "Standing Siberian Husky puppy generated from photo via TRELLIS AI and refined in Blender 5.3",
+      "category": "ANIM",
+      "subtype": "DOG",
+      "version_tag": "v001",
+      "lifecycle_state": "APPROVED",
+      "generation_method": "external_import",
+      "source_license": "MIT",
+      "target_platform": "Android",
+      "dimensions_m": {
+        "width_x_m": 0.1929,
+        "length_y_m": 0.65,
+        "height_z_m": 0.5531,
+        "min_z_m": 0.0
+      },
+      "polycount_lod0": 4700,
+      "polycount_lod1": 2068,
+      "polycount_lod2": 752,
+      "tags": [
+        "animal",
+        "dog",
+        "husky",
+        "nellore",
+        "trellis"
+      ],
+      "projects": [],
+      "glb": "assets/ANIM-DOG-000001/v001/ANIM-DOG-000001.glb",
+      "previews": [
+        "assets/ANIM-DOG-000001/v001/preview_front_3q.png",
+        "assets/ANIM-DOG-000001/v001/preview_rear_3q.png",
+        "assets/ANIM-DOG-000001/v001/preview_side.png",
+        "assets/ANIM-DOG-000001/v001/preview_top_3q.png"
+      ],
+      "updated_at": "2026-12-08T05:26:51.347156+00:00"
+    },
     {
       "asset_id": "BLD-HOUSE-000001",
       "asset_uuid": "af254fe8-b287-49c1-86fe-f62f35b2a303",

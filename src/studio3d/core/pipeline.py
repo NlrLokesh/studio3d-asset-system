@@ -107,6 +107,8 @@ class ProductionPipeline:
             }
             if gen_res.blender_mode == "import":
                 blender_spec["input_path"] = str(gen_res.input_model_path)
+                if gen_res.projection_image_path and gen_res.projection_image_path.is_file():
+                    blender_spec["projection_image_path"] = str(gen_res.projection_image_path)
 
             blender_report = self.blender.run_job(blender_spec, timeout_sec=300)
             qa_pass, qa_checks = validate_blender_output(blender_report, self.config)
@@ -177,8 +179,10 @@ class ProductionPipeline:
                 "version_tag": version.version_tag,
                 "lifecycle_state": version.lifecycle_state.value,
                 "backend_used": gen_res.backend_name,
+                "ai_model_name": gen_res.ai_model_name,
+                "fallback_reason": gen_res.fallback_reason,
                 "is_exact_replica": analysis.is_exact_replica,
-                "assumptions": analysis.reconstruction_assumptions,
+                "assumptions": gen_res.assumptions or analysis.reconstruction_assumptions,
                 "missing_views": analysis.missing_views,
                 "qa_report_id": report_id,
                 "qa_pass": qa_pass,

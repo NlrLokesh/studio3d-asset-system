@@ -152,3 +152,18 @@ All notable project milestones, architectural decisions, and phase completions a
 
 ### Vault Maintenance
 - Removed the accidental `ANIM-DOMESTIC-000001` test asset from `D:\3DAssetVault`, audited integrity (`6` approved versions, `108` verified files, `healthy: true`), refreshed `docs/` (`6` assets), and saved verified snapshot `20261207_200638_412833_post_cleanup`.
+
+---
+
+## [0.9.4] - 2026-12-08 — Auto Turnaround Crop, No Silent Fallbacks, Blender Import UV/Grounding Fixes & Live AI Husky
+
+### Added
+- Added `src/studio3d/generation/image_prep.py` (`prepare_reference_image`) to automatically detect uniform-backdrop multi-view turnaround sheets (cropping hero single view + stripping caption-pill strips) and build seamless edge-bled `_texproj.png` maps for untextured imports.
+- Added `frogleo/Image-to-3D` runner to `HuggingFaceZeroGPUBackend.DEFAULT_SPACES` (`trellis-community/TRELLIS` -> `TencentARC/InstantMesh` -> `frogleo/Image-to-3D`) so photo-to-3D works even when ZeroGPU shared IP quota hits `0s`.
+- Added `ensure_import_material` in `src/studio3d/blender_engine/scripts/common.py` so untextured `.obj`/`.glb` imports automatically receive a photo-projected or neutral PBR material.
+- Added bright fallback warning banner in Studio quick-preview (`src/studio3d/web/static/app.js`) and stopped `preferred_backend="hf_zerogpu"` from silently falling back to blocky `blender_parametric` templates (`src/studio3d/generation/intake.py`).
+
+### Fixed
+- **Critical `.glb` Import UV Scramble Fix (`common.py` / `pipeline_worker.py`):** Preserved existing AI-generated UV maps on `mode == "import"` instead of overwriting them with `smart_project`, and preserved source UV bindings during Cycles proxy baking (`Studio3DBakeUV`).
+- **Critical `.glb` Hierarchy Grounding & Scale Fix (`pipeline_worker.py`):** Parented top-level imported transform nodes (`obj.parent is None or obj.parent not in imported_set`) under `<ASSET>_Root` so `normalize_transform` properly scales and grounds imported `.glb` assets at `min_z_m == 0.0`.
+- **Vault Fleet Updated:** Removed stray `huskey` fallbacks and produced `ANIM-DOG-000001` ("Siberian Husky Puppy", `trellis-community/TRELLIS` + Blender 5.3 cleanup, `4700` LOD0 tris, `0.65m`, `min_z=0.0`, `QA PASS`, `v001 APPROVED`).

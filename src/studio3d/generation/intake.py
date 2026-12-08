@@ -130,22 +130,22 @@ def analyze_request(
     # Backend selection respecting free-first & hardware realism.
     if request.preferred_backend:
         rec = request.preferred_backend
+        fallback_chain = [rec]
     elif has_external:
         rec = "external_import"
+        fallback_chain = [rec]
     elif cat == "VEH" and sub == "BIKE":
         # Vehicles needing separated rolling/steering parts always anchor on blender_parametric.
         rec = "blender_parametric"
+        fallback_chain = [rec]
     elif img_count >= 1 and request.allow_cloud and available_backends.get("hf_zerogpu", (False, ""))[0]:
         rec = "hf_zerogpu"
+        fallback_chain = [rec]
+        if config.generation.prefer_offline_fallback:
+            fallback_chain.append("blender_parametric")
     else:
         rec = "blender_parametric"
-
-    fallback_chain = [rec]
-    if request.allow_cloud and "hf_zerogpu" not in fallback_chain and img_count >= 1 and not has_external:
-        if available_backends.get("hf_zerogpu", (False, ""))[0]:
-            fallback_chain.append("hf_zerogpu")
-    if "blender_parametric" not in fallback_chain:
-        fallback_chain.append("blender_parametric")
+        fallback_chain = [rec]
 
     return IntakeAnalysis(
         is_valid=valid,

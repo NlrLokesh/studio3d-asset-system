@@ -17,6 +17,7 @@ from pydantic import BaseModel, Field
 from studio3d.core.exceptions import JobExecutionError
 from studio3d.core.logging_setup import get_logger
 from studio3d.core.models import StudioConfig
+from studio3d.generation.image_prep import prepare_reference_image
 from studio3d.generation.intake import AssetRequest, IntakeAnalysis
 
 logger = get_logger("generation.backends")
@@ -27,11 +28,13 @@ class BackendResult(BaseModel):
     is_cloud: bool
     blender_mode: str  # "parametric" or "import"
     input_model_path: Optional[Path] = None
+    projection_image_path: Optional[Path] = None
     ai_model_name: Optional[str] = None
     ai_model_version: Optional[str] = None
     source_license: str
     params: dict[str, Any] = Field(default_factory=dict)
     assumptions: list[str] = Field(default_factory=list)
+    fallback_reason: Optional[str] = None
 
 
 class GenerationBackend(ABC):
@@ -148,7 +151,11 @@ class HuggingFaceZeroGPUBackend(GenerationBackend):
     name = "hf_zerogpu"
     is_cloud = True
     source_license = "MIT"
-    DEFAULT_SPACES: tuple[str, ...] = ("trellis-community/TRELLIS", "TencentARC/InstantMesh")
+    DEFAULT_SPACES: tuple[str, ...] = (
+        "trellis-community/TRELLIS",
+        "TencentARC/InstantMesh",
+        "frogleo/Image-to-3D",
+    )
     MODEL_EXTENSIONS: tuple[str, ...] = (".glb", ".gltf", ".fbx", ".obj", ".ply")
 
     def __init__(
@@ -310,6 +317,20 @@ class HuggingFaceZeroGPUBackend(GenerationBackend):
         )
         return client.predict(api_name="/make3d")
 
+    def _run_frogleo_image_to_3d(self, client: Any, img_path: Path) -> Any:
+        """Invoke frogleo/Image-to-3D (free Hunyuan3D-2 shape endpoint without ZeroGPU quota limits)."""
+        return client.predict(
+            image=self._wrap_file(img_path),
+            steps=8,
+            guidance_scale=5.5,
+            seed=1234,
+            octree_resolution=256,
+            num_chunks=8000,
+            target_face_num=10000,
+            randomize_seed=True,
+            api_name="/gen_shape",
+        )
+
     def _run_trellis2(self, client: Any, img_path: Path) -> Any:
         """Invoke microsoft/TRELLIS.2 preprocess + Android-budgeted GLB generation."""
         self._try_start_session(client)
@@ -390,6 +411,7 @@ class HuggingFaceZeroGPUBackend(GenerationBackend):
         runners = {
             "trellis-community/TRELLIS": self._run_trellis_community,
             "TencentARC/InstantMesh": self._run_instantmesh,
+            "frogleo/Image-to-3D": self._run_frogleo_image_to_3d,
             "microsoft/TRELLIS.2": self._run_trellis2,
             "VAST-AI/TripoSG": self._run_triposg,
         }
@@ -414,7 +436,8 @@ class HuggingFaceZeroGPUBackend(GenerationBackend):
             raise JobExecutionError("hf_zerogpu requires at least one reference image")
 
         staging_dir.mkdir(parents=True, exist_ok=True)
-        primary_img = request.reference_images[0]
+        prepared = prepare_reference_image(request.reference_images[0], staging_dir / "prep")
+        primary_img = prepared.path
         download_dir = staging_dir / "hf_downloads"
         errors: list[str] = []
         used_space: Optional[str] = None
@@ -439,16 +462,21 @@ class HuggingFaceZeroGPUBackend(GenerationBackend):
         staged_model = staging_dir / f"hf_raw{out_path.suffix.lower() or '.glb'}"
         shutil.copy2(out_path, staged_model)
 
+        assumptions = list(analysis.reconstruction_assumptions)
+        if prepared.was_grid_cropped:
+            assumptions.append(prepared.notes)
+
         return BackendResult(
             backend_name=self.name,
             is_cloud=True,
             blender_mode="import",
             input_model_path=staged_model,
+            projection_image_path=prepared.texproj_path,
             ai_model_name=used_space,
             ai_model_version="ZeroGPU-Free",
             source_license=self.source_license,
             params=request.params,
-            assumptions=list(analysis.reconstruction_assumptions),
+            assumptions=assumptions,
         )
 
 

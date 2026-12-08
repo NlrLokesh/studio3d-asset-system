@@ -150,6 +150,7 @@ def test_dashboard_background_job_with_laptop_image_upload(tmp_path: Path) -> No
             "bake_resolution": "128",
             "bake_samples": "2",
             "preview_size": "128",
+            "allow_cloud": "false",
             "background": "true",
         },
         files=[("images", ("laptop_dog.png", buf.getvalue(), "image/png"))],

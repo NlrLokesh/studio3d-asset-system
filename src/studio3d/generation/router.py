@@ -81,6 +81,8 @@ class GenerationRouter:
             try:
                 logger.info("Executing generation backend '%s' (is_cloud=%s)", backend_name, backend.is_cloud)
                 result = backend.generate(request, analysis, staging_dir, self.config)
+                if errors:
+                    result.fallback_reason = "; ".join(errors)
                 return analysis, result
             except Exception as exc:
                 logger.warning("Backend '%s' failed (%s); trying fallback", backend_name, exc)

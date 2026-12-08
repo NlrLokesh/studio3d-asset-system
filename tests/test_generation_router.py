@@ -7,9 +7,11 @@ import subprocess
 import sys
 from pathlib import Path
 
-from PIL import Image
+import pytest
+from PIL import Image, ImageDraw
 
 from studio3d.core.config import load_config
+from studio3d.core.exceptions import JobExecutionError
 from studio3d.core.pipeline import ProductionPipeline
 from studio3d.generation.backends import (
     BlenderParametricBackend,
@@ -17,6 +19,7 @@ from studio3d.generation.backends import (
     HuggingFaceZeroGPUBackend,
     LocalTripoSRBackend,
 )
+from studio3d.generation.image_prep import prepare_reference_image
 from studio3d.generation.intake import AssetRequest
 from studio3d.generation.router import GenerationRouter
 
@@ -273,7 +276,7 @@ def test_hf_zerogpu_free_spaces_and_fallback(tmp_path: Path) -> None:
     assert res2.input_model_path is not None and res2.input_model_path.read_bytes() == b"glTF-INSTANT"
     assert ("TencentARC/InstantMesh", "/make3d") in called_endpoints
 
-    # 3. Total Space failure does not consume remaining quota and falls back to blender_parametric
+    # 3. Total Space failure on Auto Select does not consume quota and records fallback_reason
     before_sec = hf_fb.get_remaining_quota_sec(cfg)
 
     class _DownClient:
@@ -284,4 +287,39 @@ def test_hf_zerogpu_free_spaces_and_fallback(tmp_path: Path) -> None:
     router_down = GenerationRouter(cfg, backends=[BlenderParametricBackend(), hf_down])
     _, res3 = router_down.generate(req, tmp_path / "s_down")
     assert res3.backend_name == "blender_parametric"
+    assert res3.fallback_reason is not None and "hf_zerogpu" in res3.fallback_reason
     assert hf_down.get_remaining_quota_sec(cfg) == before_sec
+
+    # 4. Explicit preferred_backend='hf_zerogpu' never silently substitutes a blocky parametric template
+    req_explicit = AssetRequest(
+        category="ANIM",
+        subtype="DOG",
+        name="Husky Explicit",
+        reference_images=[img],
+        preferred_backend="hf_zerogpu",
+    )
+    with pytest.raises(JobExecutionError, match="hf_zerogpu"):
+        router_down.generate(req_explicit, tmp_path / "s_exp")
+
+
+def test_prepare_reference_image_autocrops_turnaround_grid(tmp_path: Path) -> None:
+    # Build synthetic 2x2 uniform-backdrop turnaround sheet with dark bottom caption bars
+    sheet = Image.new("RGB", (600, 400), color=(122, 120, 128))
+    draw = ImageDraw.Draw(sheet)
+    # 4 subjects in 2x2 quadrants
+    draw.rectangle((45, 25, 225, 145), fill=(30, 30, 35))
+    draw.rectangle((95, 160, 175, 178), fill=(40, 40, 45))  # detached label pill
+    draw.rectangle((355, 25, 535, 145), fill=(210, 210, 210))
+    draw.rectangle((45, 225, 225, 355), fill=(60, 60, 70))
+    draw.rectangle((355, 225, 535, 355), fill=(190, 190, 200))
+
+    sheet_path = tmp_path / "turnaround.png"
+    sheet.save(sheet_path)
+
+    prep = prepare_reference_image(sheet_path, tmp_path / "prep")
+    assert prep.was_grid_cropped is True
+    assert prep.grid_shape == (2, 2)
+    assert prep.path.is_file() and prep.texproj_path is not None and prep.texproj_path.is_file()
+    cropped = Image.open(prep.path)
+    # Hero subject alone is <= ~230px wide instead of 600px full grid
+    assert cropped.width < 300 and cropped.height < 200

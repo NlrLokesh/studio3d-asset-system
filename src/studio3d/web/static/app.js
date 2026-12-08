@@ -112,9 +112,10 @@ async function loadStudioData() {
         const res = tracked.result_json;
         let note = "";
         if (res.backend_used === "blender_parametric" && uploadedImagesCountOnSubmit > 0 && !uploadedExternalOnSubmit) {
-          note = "\n\nNOTE: Your uploaded photo was saved in refs/, but offline 'blender_parametric' ran instead of cloud photo-to-3D (daily free HF ZeroGPU quota exhausted, remote queue/error fallback, or VEH/BIKE wheel-rig rule). Check Tab 7 (AI Backends) or choose 'HF ZeroGPU Photo-to-3D' explicitly.";
+          const reason = res.fallback_reason ? `\nReason: ${res.fallback_reason}` : "";
+          note = `\n\nWARNING: Uploaded photo was saved, but offline 'blender_parametric' template ran instead of AI Photo-to-3D.${reason}\nSelect 'HF ZeroGPU Photo-to-3D' directly or check Tab 7 (AI Backends).`;
         } else if (res.backend_used === "hf_zerogpu") {
-          note = `\n\nFree Photo-to-3D AI succeeded via Hugging Face (${res.ai_model_name || "ZeroGPU"}) and was refined + QA-checked in Blender 5.3!`;
+          note = `\n\nFree Photo-to-3D AI succeeded via Hugging Face (${res.ai_model_name || "ZeroGPU"}) and was textured, LOD-baked, and QA-checked in Blender 5.3!`;
         }
         box.textContent = JSON.stringify(res, null, 2) + note;
         await previewInStudio(res.asset_id);
@@ -167,7 +168,8 @@ window.previewInStudio = async function (assetId) {
           <span><strong>${esc(a.asset_id)}</strong> — ${esc(a.name)} (${v.polycount_lod0 ?? "?"} tris • ${esc(v.generation_method)})</span>
           <button class="btn" onclick="openInInspector('${esc(a.asset_id)}')">Open 3D Viewer &amp; Export</button>
         </div>
-        ${refs.length ? `<div class="muted" style="font-size:11px;margin-bottom:6px">Saved reference photo(s): ${refs.map((r) => esc(r.rel_path)).join(", ")}</div>` : ""}
+        ${refs.length && v.generation_method === "blender_parametric" ? `<div style="padding:6px 8px;margin-bottom:6px;border-radius:6px;background:rgba(245,158,11,0.14);border:1px solid #d97706;color:#fbbf24;font-size:12px">Warning: Generic offline template (<code>blender_parametric</code>), NOT built from your uploaded photo. Use <strong>HF ZeroGPU Photo-to-3D</strong> for custom photo shapes.</div>` : ""}
+        ${refs.length ? `<div class="muted" style="font-size:11px;margin-bottom:6px">Saved reference photo(s): ${refs.map((r) => esc(r.rel_path)).join(", ")} | AI: ${esc(v.ai_model_name || v.generation_method)}</div>` : ""}
         <div class="preview-grid">
           ${previews.map((p) => `<img src="/api/assets/${encodeURIComponent(a.asset_id)}/versions/${encodeURIComponent(v.version_tag)}/file?rel_path=${encodeURIComponent(p.rel_path)}" alt="preview" />`).join("")}
         </div>

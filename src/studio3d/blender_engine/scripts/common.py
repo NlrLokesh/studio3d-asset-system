@@ -147,10 +147,17 @@ def decimate_to_budget(mesh_objs: list[bpy.types.Object], max_tris: int) -> int:
     return count_triangles(mesh_objs)
 
 
-def unwrap_uvs(mesh_objs: list[bpy.types.Object], island_margin: float = 0.02) -> bool:
-    """Ensure every mesh has UVs using Smart UV Project."""
+def unwrap_uvs(
+    mesh_objs: list[bpy.types.Object],
+    island_margin: float = 0.02,
+    overwrite_existing: bool = True,
+) -> bool:
+    """Ensure every mesh has UVs using Smart UV Project (optionally keeping existing UVs)."""
     for obj in mesh_objs:
-        if not obj.data.uv_layers:
+        has_uvs = len(obj.data.uv_layers) > 0
+        if has_uvs and not overwrite_existing:
+            continue
+        if not has_uvs:
             obj.data.uv_layers.new(name="UVMap")
         bpy.ops.object.select_all(action="DESELECT")
         bpy.context.view_layer.objects.active = obj
@@ -160,6 +167,71 @@ def unwrap_uvs(mesh_objs: list[bpy.types.Object], island_margin: float = 0.02) -
         bpy.ops.uv.smart_project(angle_limit=math.radians(66.0), island_margin=island_margin)
         bpy.ops.object.mode_set(mode="OBJECT")
     return all(len(obj.data.uv_layers) > 0 for obj in mesh_objs)
+
+
+def ensure_import_material(
+    mesh_objs: list[bpy.types.Object],
+    projection_image_path: str | None = None,
+) -> None:
+    """Ensure imported untextured meshes get photo-projected fur/coat or neutral clay PBR material."""
+    if not mesh_objs or any(len(obj.data.materials) > 0 for obj in mesh_objs):
+        return
+
+    img_path = Path(projection_image_path) if projection_image_path else None
+    if img_path and img_path.is_file():
+        b_min, b_max = world_bounds(mesh_objs)
+        size = b_max - b_min
+        use_x = size.x >= size.y
+        span = max(size.x if use_x else size.y, 1e-4)
+        min_h = b_min.x if use_x else b_min.y
+
+        pts = [obj.matrix_world @ v.co for obj in mesh_objs for v in obj.data.vertices]
+        left_top = [p.z for p in pts if (p.x if use_x else p.y) < min_h + span * 0.30]
+        right_top = [p.z for p in pts if (p.x if use_x else p.y) > min_h + span * 0.70]
+        head_at_min = (max(left_top) if left_top else 0.0) >= (max(right_top) if right_top else 0.0)
+
+        for obj in mesh_objs:
+            mesh = obj.data
+            proj_uv = mesh.uv_layers.get("PhotoProjUV") or mesh.uv_layers.new(name="PhotoProjUV")
+            bake_uv = mesh.uv_layers.get("UVMap") or mesh.uv_layers.new(name="UVMap")
+            mesh.uv_layers.active = bake_uv
+            for poly in mesh.polygons:
+                for loop_idx in poly.loop_indices:
+                    v_idx = mesh.loops[loop_idx].vertex_index
+                    wp = obj.matrix_world @ mesh.vertices[v_idx].co
+                    coord_h = wp.x if use_x else wp.y
+                    u_norm = (coord_h - min_h) / span
+                    if not head_at_min:
+                        u_norm = 1.0 - u_norm
+                    v_norm = (wp.z - b_min.z) / max(size.z, 1e-4)
+                    proj_uv.data[loop_idx].uv = (max(0.0, min(1.0, u_norm)), max(0.0, min(1.0, v_norm)))
+
+        mat = bpy.data.materials.new("PhotoProjectedMat")
+        mat.use_nodes = True
+        nt = mat.node_tree
+        nt.nodes.clear()
+        out_node = nt.nodes.new("ShaderNodeOutputMaterial")
+        bsdf = nt.nodes.new("ShaderNodeBsdfPrincipled")
+        bsdf.inputs["Roughness"].default_value = 0.78
+        uv_node = nt.nodes.new("ShaderNodeUVMap")
+        uv_node.uv_map = "PhotoProjUV"
+        tex = nt.nodes.new("ShaderNodeTexImage")
+        tex.image = bpy.data.images.load(str(img_path))
+        tex.extension = "EXTEND"
+        nt.links.new(uv_node.outputs["UV"], tex.inputs["Vector"])
+        nt.links.new(tex.outputs["Color"], bsdf.inputs["Base Color"])
+        nt.links.new(bsdf.outputs["BSDF"], out_node.inputs["Surface"])
+    else:
+        mat = bpy.data.materials.new("ImportedClayMat")
+        mat.use_nodes = True
+        bsdf = next((n for n in mat.node_tree.nodes if n.type == "BSDF_PRINCIPLED"), None)
+        if bsdf:
+            bsdf.inputs["Base Color"].default_value = (0.76, 0.76, 0.78, 1.0)
+            bsdf.inputs["Roughness"].default_value = 0.60
+
+    for obj in mesh_objs:
+        obj.data.materials.clear()
+        obj.data.materials.append(mat)
 
 
 def create_convex_colliders(
@@ -263,7 +335,20 @@ def bake_pbr_atlas(
     if len(copies) > 1:
         bpy.ops.object.join()
     proxy = bpy.context.active_object
-    unwrap_uvs([proxy], island_margin=0.015)
+    if proxy.data.uv_layers:
+        src_uv_name = proxy.data.uv_layers[0].name
+        for mat in proxy.data.materials:
+            if mat is None or not mat.use_nodes:
+                continue
+            nt = mat.node_tree
+            for tex_node in list(nt.nodes):
+                if tex_node.type == "TEX_IMAGE" and not tex_node.inputs["Vector"].is_linked:
+                    uv_in = nt.nodes.new("ShaderNodeUVMap")
+                    uv_in.uv_map = src_uv_name
+                    nt.links.new(uv_in.outputs["UV"], tex_node.inputs["Vector"])
+        bake_uv = proxy.data.uv_layers.get("Studio3DBakeUV") or proxy.data.uv_layers.new(name="Studio3DBakeUV")
+        proxy.data.uv_layers.active = bake_uv
+    unwrap_uvs([proxy], island_margin=0.015, overwrite_existing=True)
 
     scene = bpy.context.scene
     prev_engine = scene.render.engine

@@ -56,8 +56,9 @@ def run_pipeline(spec: dict[str, Any]) -> dict[str, Any]:
             raise RuntimeError(f"No mesh objects found in imported file: {input_path}")
         root_obj = bpy.data.objects.new(f"{asset_name}_Root", None)
         bpy.context.scene.collection.objects.link(root_obj)
-        for obj in mesh_objs:
-            if obj.parent is None:
+        imported_set = set(imported)
+        for obj in imported:
+            if obj is not root_obj and (obj.parent is None or obj.parent not in imported_set):
                 obj.parent = root_obj
     else:
         raise ValueError(f"Unsupported pipeline mode: {mode}")
@@ -76,7 +77,9 @@ def run_pipeline(spec: dict[str, Any]) -> dict[str, Any]:
     lod2_max = int(budgets.get("lod2_max_tris", 1200))
 
     lod0_tris = common.decimate_to_budget(mesh_objs, lod0_max)
-    uv_ok = common.unwrap_uvs(mesh_objs)
+    if mode == "import":
+        common.ensure_import_material(mesh_objs, spec.get("projection_image_path"))
+    uv_ok = common.unwrap_uvs(mesh_objs, overwrite_existing=(mode != "import"))
 
     # Save master .blend
     blend_dir = out_dir / "blend"

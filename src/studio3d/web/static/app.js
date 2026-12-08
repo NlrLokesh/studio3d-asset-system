@@ -203,12 +203,24 @@ window.updateStudioEngineAdvice = async function () {
 
     if (modeToRender === "external") {
       drawer.innerHTML = `
-        <div style="font-weight:700;margin-bottom:4px">1. Best Free Quality: External .glb → Blender QA Pipeline</div>
-        <div class="muted" style="margin-bottom:8px">Generate a detailed <code>.glb</code> in your browser from your photos, then upload it in <strong>External 3D Model (.glb/.obj/.fbx)</strong> below for automatic Blender scaling, LODs, colliders &amp; Unity export.</div>
+        <div style="font-weight:700;margin-bottom:4px">1. Best Free Quality: External .glb/.obj → Blender QA Pipeline</div>
+        <div class="muted" style="margin-bottom:8px">Generate or download a <code>.glb</code> / <code>.obj</code> from any free source below, then upload it in <strong>External 3D Model (.glb/.obj/.fbx)</strong> (attach 1 photo too if the mesh is gray/untextured).</div>
+        <div style="font-size:11px;color:var(--muted);margin-bottom:4px"><strong>A. Hugging Face Free (Daily ZeroGPU Quota):</strong></div>
+        <div class="btn-row" style="margin:0 0 8px">
+          <a class="btn primary" href="https://huggingface.co/spaces/microsoft/TRELLIS.2" target="_blank" rel="noopener">TRELLIS.2 (Full Color)</a>
+          <a class="btn secondary" href="https://huggingface.co/spaces/tencent/Hunyuan3D-2mv" target="_blank" rel="noopener">Hunyuan3D-2mv (4-View)</a>
+        </div>
+        <div style="font-size:11px;color:var(--muted);margin-bottom:4px"><strong>B. Free Starter Credits (Works Even When HF Quota Is Full):</strong></div>
+        <div class="btn-row" style="margin:0 0 8px">
+          <a class="btn" href="https://www.tripo3d.ai/" target="_blank" rel="noopener">Tripo3D Web</a>
+          <a class="btn" href="https://www.meshy.ai/" target="_blank" rel="noopener">Meshy Web</a>
+          <a class="btn" href="https://hyper3d.ai/" target="_blank" rel="noopener">Hyper3D Rodin</a>
+        </div>
+        <div style="font-size:11px;color:var(--muted);margin-bottom:4px"><strong>C. Free CC0 Libraries &amp; Import:</strong></div>
         <div class="btn-row" style="margin:0">
-          <a class="btn primary" href="https://huggingface.co/spaces/microsoft/TRELLIS.2" target="_blank" rel="noopener">Open TRELLIS.2</a>
-          <a class="btn secondary" href="https://huggingface.co/spaces/tencent/Hunyuan3D-2mv" target="_blank" rel="noopener">Open Hunyuan3D-2mv</a>
-          <button type="button" class="btn" onclick="focusExternalModelInput()">Select Downloaded .glb</button>
+          <a class="btn" href="https://sketchfab.com/features/free-3d-models" target="_blank" rel="noopener">Sketchfab Free</a>
+          <button type="button" class="btn" onclick="runAnalyze()">Search Poly Haven CC0</button>
+          <button type="button" class="btn primary" onclick="focusExternalModelInput()">Select Downloaded .glb / .obj</button>
         </div>`;
     } else if (modeToRender === "hf") {
       drawer.innerHTML = `

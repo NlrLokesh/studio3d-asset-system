@@ -133,18 +133,23 @@ def clean_mesh(obj: bpy.types.Object, merge_distance: float = 0.0005) -> int:
 
 
 def decimate_to_budget(mesh_objs: list[bpy.types.Object], max_tris: int) -> int:
-    """Apply collapse decimation proportionally across mesh objects if over max_tris."""
+    """Apply collapse decimation proportionally across mesh objects until under max_tris."""
     current = count_triangles(mesh_objs)
-    if current <= max_tris or current == 0:
-        return current
-    ratio = max(0.05, min(1.0, (max_tris * 0.94) / float(current)))
-    for obj in mesh_objs:
-        mod = obj.modifiers.new(name="BudgetDecimate", type="DECIMATE")
-        mod.decimate_type = "COLLAPSE"
-        mod.ratio = ratio
-        mod.use_collapse_triangulate = True
-        apply_all_modifiers(obj)
-    return count_triangles(mesh_objs)
+    for _ in range(3):
+        if current <= max_tris or current == 0:
+            break
+        ratio = max(0.05, min(1.0, (max_tris * 0.90) / float(current)))
+        for obj in mesh_objs:
+            mod = obj.modifiers.new(name="BudgetDecimate", type="DECIMATE")
+            mod.decimate_type = "COLLAPSE"
+            mod.ratio = ratio
+            mod.use_collapse_triangulate = True
+            apply_all_modifiers(obj)
+        after = count_triangles(mesh_objs)
+        if after >= current:
+            break
+        current = after
+    return current
 
 
 def unwrap_uvs(
@@ -186,9 +191,22 @@ def ensure_import_material(
         min_h = b_min.x if use_x else b_min.y
 
         pts = [obj.matrix_world @ v.co for obj in mesh_objs for v in obj.data.vertices]
-        left_top = [p.z for p in pts if (p.x if use_x else p.y) < min_h + span * 0.30]
-        right_top = [p.z for p in pts if (p.x if use_x else p.y) > min_h + span * 0.70]
-        head_at_min = (max(left_top) if left_top else 0.0) >= (max(right_top) if right_top else 0.0)
+        left_top = [p.z for p in pts if (p.x if use_x else p.y) < min_h + span * 0.35]
+        right_top = [p.z for p in pts if (p.x if use_x else p.y) > min_h + span * 0.65]
+        mesh_tall_at_min = (max(left_top) if left_top else 0.0) >= (max(right_top) if right_top else 0.0)
+
+        loaded_img = bpy.data.images.load(str(img_path))
+        img_tall_at_left = True
+        meta_path = img_path.with_suffix(".json")
+        if meta_path.is_file():
+            import json as _json
+
+            try:
+                img_tall_at_left = bool(_json.loads(meta_path.read_text(encoding="utf-8")).get("tall_at_left", True))
+            except Exception:
+                img_tall_at_left = True
+
+        flip_u = (mesh_tall_at_min != img_tall_at_left)
 
         for obj in mesh_objs:
             mesh = obj.data
@@ -201,7 +219,7 @@ def ensure_import_material(
                     wp = obj.matrix_world @ mesh.vertices[v_idx].co
                     coord_h = wp.x if use_x else wp.y
                     u_norm = (coord_h - min_h) / span
-                    if not head_at_min:
+                    if flip_u:
                         u_norm = 1.0 - u_norm
                     v_norm = (wp.z - b_min.z) / max(size.z, 1e-4)
                     proj_uv.data[loop_idx].uv = (max(0.0, min(1.0, u_norm)), max(0.0, min(1.0, v_norm)))
@@ -216,7 +234,7 @@ def ensure_import_material(
         uv_node = nt.nodes.new("ShaderNodeUVMap")
         uv_node.uv_map = "PhotoProjUV"
         tex = nt.nodes.new("ShaderNodeTexImage")
-        tex.image = bpy.data.images.load(str(img_path))
+        tex.image = loaded_img
         tex.extension = "EXTEND"
         nt.links.new(uv_node.outputs["UV"], tex.inputs["Vector"])
         nt.links.new(tex.outputs["Color"], bsdf.inputs["Base Color"])

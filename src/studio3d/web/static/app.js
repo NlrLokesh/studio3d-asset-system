@@ -184,6 +184,30 @@ window.openInInspector = function (assetId) {
   loadAssetDetail(assetId);
 };
 
+window.copyIdealImagePrompt = async function () {
+  const name = (document.getElementById("f-name")?.value || "").trim() || "object";
+  const desc = (document.getElementById("f-desc")?.value || "").trim();
+  const cat = document.getElementById("f-category")?.value || "PROP";
+  const angleHint =
+    cat === "VEH" || cat === "BLD"
+      ? "centered full vehicle/structure in clean front three-quarter view (35-degree angle showing front face and full side depth clearly)"
+      : "centered full subject in clean front three-quarter view (35-degree angle showing face/front and full body profile clearly)";
+  const detail = desc ? `${name}, ${desc}` : name;
+  const promptText =
+    `3D modeling studio reference photograph of ${detail}, ${angleHint}, standing completely isolated on a solid uniform neutral medium-gray (#808080) seamless backdrop, even shadowless 360-degree soft studio lighting, crisp edges, realistic opaque PBR surface textures and clean painted trim, NO cast floor shadows, NO ground lines, NO text labels, NO watermarks, NO dimension arrows, single standalone subject only.`;
+  const box = document.getElementById("analyze-output");
+  if (box) {
+    box.textContent = `IDEAL IMAGE-AI PROMPT (paste into Gemini / Imagen / ChatGPT Image, download PNG, upload above):\n\n${promptText}`;
+  }
+  try {
+    if (navigator.clipboard && navigator.clipboard.writeText) {
+      await navigator.clipboard.writeText(promptText);
+    }
+  } catch (_) {
+    // clipboard optional if not HTTPS/focused
+  }
+};
+
 window.runAnalyze = async function () {
   const form = document.getElementById("create-form");
   const fd = new FormData(form);

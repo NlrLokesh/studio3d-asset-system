@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
+from collections import deque
 from dataclasses import dataclass
+import json
 from pathlib import Path
 from typing import Optional
 
@@ -148,47 +150,54 @@ def _strip_label_islands_and_tight_crop(panel: Image.Image) -> tuple[Image.Image
     px = panel.load()
     x0, y0, x1, y1 = _extract_subject_bounds(panel)
     tight = panel.crop((x0, y0, x1, y1))
+    # Measure whether the subject's tall/front end (head, ears, mirrors) sits on the left vs right
+    t_px = tight.load()
+    tw_orig, th_orig = tight.size
+    step_tx = max(1, tw_orig // 40)
+    step_ty = max(1, th_orig // 24)
+    left_fg = sum(
+        1
+        for yy in range(0, int(th_orig * 0.28), step_ty)
+        for xx in range(0, int(tw_orig * 0.35), step_tx)
+        if not _is_close(t_px[xx, yy], px[2, y0], tol=24)
+    )
+    right_fg = sum(
+        1
+        for yy in range(0, int(th_orig * 0.28), step_ty)
+        for xx in range(int(tw_orig * 0.65), tw_orig, step_tx)
+        if not _is_close(t_px[xx, yy], px[2, y0], tol=24)
+    )
+    tall_at_left = left_fg >= right_fg
 
     bg = px[2, max(0, min(ph - 1, (y0 + y1) // 2))]
     pad = max(16, int(max(x1 - x0, y1 - y0) * 0.06))
     canvas = Image.new("RGB", (tight.width + 2 * pad, tight.height + 2 * pad), bg)
     canvas.paste(tight, (pad, pad))
 
+    # Tight foreground texture-projection map: BFS flood-fill nearest subject pixel into ALL backdrop
+    # gaps (spokes, mirror arms, white background cutouts) so no white/gray stripes bleed onto mesh.
     tex = tight.copy()
-    tex.thumbnail((512, 512), Image.Resampling.LANCZOS)
+    tex.thumbnail((384, 384), Image.Resampling.LANCZOS)
     tw, th = tex.size
     tpx = tex.load()
-    fg_mask = [
-        [not _is_close(tpx[x, y], bg, tol=22) for x in range(tw)]
-        for y in range(th)
-    ]
-    for _ in range(14):
-        next_mask = [row[:] for row in fg_mask]
-        updates: list[tuple[int, int, tuple[int, int, int]]] = []
-        for y in range(th):
-            for x in range(tw):
-                if fg_mask[y][x]:
-                    continue
-                acc = [0, 0, 0]
-                cnt = 0
-                for dy, dx in ((-1, 0), (1, 0), (0, -1), (0, 1)):
-                    ny, nx = y + dy, x + dx
-                    if 0 <= ny < th and 0 <= nx < tw and fg_mask[ny][nx]:
-                        c = tpx[nx, ny]
-                        acc[0] += c[0]
-                        acc[1] += c[1]
-                        acc[2] += c[2]
-                        cnt += 1
-                if cnt:
-                    updates.append((x, y, (acc[0] // cnt, acc[1] // cnt, acc[2] // cnt)))
-                    next_mask[y][x] = True
-        for x, y, col in updates:
-            tpx[x, y] = col
-        fg_mask = next_mask
-        if not updates:
-            break
+    visited = [[False] * tw for _ in range(th)]
+    queue: deque[tuple[int, int]] = deque()
+    for y in range(th):
+        for x in range(tw):
+            if not _is_close(tpx[x, y], bg, tol=24):
+                visited[y][x] = True
+                queue.append((x, y))
+    while queue:
+        cx, cy = queue.popleft()
+        col = tpx[cx, cy]
+        for dx, dy in ((-1, 0), (1, 0), (0, -1), (0, 1)):
+            nx, ny = cx + dx, cy + dy
+            if 0 <= nx < tw and 0 <= ny < th and not visited[ny][nx]:
+                visited[ny][nx] = True
+                tpx[nx, ny] = col
+                queue.append((nx, ny))
 
-    return tight, canvas, tex
+    return tight, canvas, tex, tall_at_left
 
 
 def _detect_row_columns(px: object, w: int, ry0: int, ry1: int, step_y: int) -> list[tuple[int, int]]:
@@ -259,10 +268,13 @@ def prepare_reference_image(image_path: Path, out_dir: Path) -> PreparedImage:
 
     rows = len(row_bounds)
     if rows == 1 and max_cols == 1:
-        _, cleaned, texproj = _strip_label_islands_and_tight_crop(im)
+        _, cleaned, texproj, tall_at_left = _strip_label_islands_and_tight_crop(im)
         out_dir.mkdir(parents=True, exist_ok=True)
         texproj_path = out_dir / f"{image_path.stem}_texproj.png"
         texproj.save(texproj_path, format="PNG")
+        texproj_path.with_suffix(".json").write_text(
+            json.dumps({"tall_at_left": tall_at_left}), encoding="utf-8"
+        )
         return PreparedImage(
             path=image_path,
             original_path=image_path,
@@ -274,22 +286,25 @@ def prepare_reference_image(image_path: Path, out_dir: Path) -> PreparedImage:
 
     # Score every cell and choose the richest colored/solid profile/3Q panel
     best_score = -1e9
-    best_pair: tuple[Image.Image, Image.Image, int, int] | None = None
+    best_pair: tuple[Image.Image, Image.Image, int, int, bool] | None = None
     for r_idx, c_idx, (cx0, cx1), (ry0, ry1) in all_cells:
         panel = im.crop((cx0, ry0, cx1, ry1))
-        tight, cleaned, texproj = _strip_label_islands_and_tight_crop(panel)
+        tight, cleaned, texproj, cell_tall_left = _strip_label_islands_and_tight_crop(panel)
         score = _score_panel(tight, r_idx, c_idx)
         if score > best_score:
             best_score = score
-            best_pair = (cleaned, texproj, r_idx, c_idx)
+            best_pair = (cleaned, texproj, r_idx, c_idx, cell_tall_left)
 
     assert best_pair is not None
-    cleaned, texproj, picked_r, picked_c = best_pair
+    cleaned, texproj, picked_r, picked_c, tall_at_left = best_pair
     out_dir.mkdir(parents=True, exist_ok=True)
     out_path = out_dir / f"{image_path.stem}_autocrop.png"
     texproj_path = out_dir / f"{image_path.stem}_texproj.png"
     cleaned.save(out_path, format="PNG")
     texproj.save(texproj_path, format="PNG")
+    texproj_path.with_suffix(".json").write_text(
+        json.dumps({"tall_at_left": tall_at_left}), encoding="utf-8"
+    )
     return PreparedImage(
         path=out_path,
         original_path=image_path,

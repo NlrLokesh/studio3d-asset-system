@@ -876,11 +876,32 @@ def build_animal_quadruped(params: dict[str, Any] | None = None) -> dict[str, An
     return {"root": root, "meshes": [obj], "wheel_pivots": {}}
 
 
+def _infer_prompt_color(text: str, default: tuple[float, float, float, float]) -> tuple[float, float, float, float]:
+    t = text.lower()
+    palette = {
+        "red": (0.72, 0.10, 0.10, 1.0),
+        "blue": (0.12, 0.30, 0.72, 1.0),
+        "green": (0.14, 0.52, 0.22, 1.0),
+        "gold": (0.78, 0.58, 0.16, 1.0),
+        "yellow": (0.85, 0.70, 0.12, 1.0),
+        "orange": (0.82, 0.38, 0.08, 1.0),
+        "black": (0.06, 0.06, 0.07, 1.0),
+        "white": (0.88, 0.88, 0.90, 1.0),
+        "silver": (0.68, 0.70, 0.74, 1.0),
+    }
+    for kw, rgba in palette.items():
+        if kw in t:
+            return rgba
+    return default
+
+
 def build_generic_prop(params: dict[str, Any] | None = None) -> dict[str, Any]:
     """Build a simple Geometry-Nodes-smoothed parametric prop box/crate."""
     cfg = params or {}
     dims = cfg.get("dimensions_m", [0.8, 0.8, 0.8])
-    color = tuple(cfg.get("color", [0.45, 0.34, 0.22, 1.0]))
+    prompt_text = str(cfg.get("_request_text", ""))
+    default_col = tuple(cfg.get("color", [0.45, 0.34, 0.22, 1.0]))
+    color = _infer_prompt_color(prompt_text, default_col)
 
     root = bpy.data.objects.new("Prop_Root", None)
     bpy.context.scene.collection.objects.link(root)

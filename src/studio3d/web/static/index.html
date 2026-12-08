@@ -4,7 +4,7 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>Studio3D — Unified AI 3D Platform &amp; Project Control Center</title>
-  <link rel="stylesheet" href="/static/styles.css?v=0.9.8" />
+  <link rel="stylesheet" href="/static/styles.css?v=0.9.9" />
 </head>
 <body>
   <div class="shell">
@@ -275,6 +275,13 @@
 
         <details class="card compact-box">
           <summary>Configure or Update Active Subscription / Quota / Expiry Dates</summary>
+          <div class="btn-row" style="margin-top:10px">
+            <span class="muted" style="font-size:11px">Quick Presets:</span>
+            <button type="button" class="btn" onclick="applyPlanPreset('hf_free')">HF Free (300s)</button>
+            <button type="button" class="btn" onclick="applyPlanPreset('hf_pro')">HF PRO (1500s / 25m)</button>
+            <button type="button" class="btn" onclick="applyPlanPreset('tripo')">Tripo PayGo (1000 cr)</button>
+            <button type="button" class="btn" onclick="applyPlanPreset('meshy')">Meshy Pro ($20/mo)</button>
+          </div>
           <form id="plan-upsert-form" style="margin-top:12px">
             <div class="form-row">
               <label>Provider
@@ -351,6 +358,7 @@
             <option value="VERIFIED_COMPLETE">VERIFIED COMPLETE</option>
             <option value="IMPLEMENTED_NOT_VERIFIED">IMPLEMENTED — NOT VERIFIED</option>
             <option value="IN_PROGRESS">IN PROGRESS</option>
+            <option value="ON_HOLD">ON HOLD (Future Cloud)</option>
             <option value="BLOCKED">BLOCKED</option>
             <option value="NEEDS_REVIEW">NEEDS REVIEW</option>
             <option value="NOT_STARTED">NOT STARTED / PLANNED</option>
@@ -529,6 +537,6 @@
     }
   }
   </script>
-  <script type="module" src="/static/app.js?v=0.9.8"></script>
+  <script type="module" src="/static/app.js?v=0.9.9"></script>
 </body>
 </html>

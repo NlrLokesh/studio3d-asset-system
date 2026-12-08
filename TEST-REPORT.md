@@ -211,3 +211,18 @@ Observed Result: **`22 passed in 84.61s`** (9 Phase 2 + 5 Phase 3 + 3 Phase 4 + 
   - `studio3d init`: `schema_version: 2` (`materials` table added cleanly).
   - `studio3d vault audit`: **`healthy: true`, `db_integrity_ok: true`, `versions_checked: 13`, `files_verified: 244`**.
   - Live HTTP probe: **`UI_V098=True BENCH_GROUPS=4 MAT_API_OK=True CC_IMPL_PCT=46.7 CC_VER_PCT=40.0 VERIFIED_N=42 G2=APPROVED G3=APPROVED`**.
+
+---
+
+## 18. `ON_HOLD` Future Separation, Local Resilience & Live Verification (`2026-12-08`)
+
+- **Complete Post-Final-Edit Suite (`53 passed, 0 failed, 0 skipped` across ALL 10 test files):**
+  - `node --check src/studio3d/web/static/app.js`: **`JS_SYNTAX_OK`**.
+  - `.\.venv\Scripts\python.exe -m pytest tests/test_control_center_and_library_v3.py -k "not test_v3_api_routes" tests/test_asset_library.py tests/test_foundation.py tests/test_generation_router.py -v`: **`29 passed, 1 deselected in 54.04s`** (`0 failed, 0 skipped`), including `test_job_stale_recovery_and_local_text_intake` and `ON_HOLD` skip assertions.
+  - `.\.venv\Scripts\python.exe -m pytest tests/test_blender_engine.py tests/test_motorcycle_e2e.py tests/test_unity_integration.py -v`: **`7 passed in 115.31s`** (`0 failed, 0 skipped`).
+  - `.\.venv\Scripts\python.exe -m pytest tests/test_dashboard.py tests/test_static_catalog.py tests/test_control_center_and_library_v3.py -k "test_dashboard or test_export_static_catalog or test_v3_api_routes" -v` (`BypassSandbox: true` for FastAPI `TestClient`): **`4 passed, 4 deselected in 40.56s`** (`0 failed, 0 skipped`), including asset delete `400`/`200` confirmation guard and `/api/jobs/{job_id}/cancel`.
+  - `.\.venv\Scripts\python.exe -m pytest tests/test_expansion_and_reliability.py -v`: **`13 passed in 171.81s`** (`0 failed, 0 skipped`).
+- **Live Server & Control Center Verification (`http://127.0.0.1:8765`, daemon `task-2174`):**
+  - `UI_V099=True`, `PRESET_UI=True`, `STALE_RUNNING_JOBS=0`.
+  - `CC_TOTAL=106`, `ON_HOLD=55`, `LOCAL_ACTIVE=51`, `VERIFIED=51`, `IMPL_NOT_VER=0`, `BLOCKED=0`, **`LOCAL_VERIFIED_PCT=100.0%`**, `FULL_VERIFIED_PCT=48.1%`.
+  - Phase breakdown: `PH1: 14/14 (100.0% local)`, `PH2: 15/15 (100.0% local)`, `PH3: 7/12 (5 on_hold, 100.0% local)`, `PH4: 15/15 (100.0% local)`, `PH5: 0/16 (on_hold)`, `PH6: 0/13 (on_hold)`, `PH7: 0/12 (on_hold)`, `PH8: 0/9 (on_hold)`.

@@ -156,6 +156,23 @@ class JobManager:
         logger.info("Cancelled job %s", job_id)
         return self.get_job(job_id)
 
+    def recover_stale_running_jobs(self, reason: str = "Interrupted by server restart") -> int:
+        """Transition any orphaned RUNNING jobs after process restart to FAILED cleanly."""
+        now = utc_now_iso()
+        with self.db.transaction() as conn:
+            cur = conn.execute(
+                """
+                UPDATE jobs
+                SET status = ?, error_message = ?, finished_at = ?
+                WHERE status = ?
+                """,
+                (JobStatus.FAILED.value, reason, now, JobStatus.RUNNING.value),
+            )
+            recovered = int(cur.rowcount or 0)
+        if recovered:
+            logger.warning("Recovered %d stale RUNNING job(s) to FAILED", recovered)
+        return recovered
+
     def run_job(self, job_id: str, handler: Callable[[JobRecord], dict[str, Any]]) -> JobRecord:
         """Execute a handler callable for job_id, capturing errors into SQLite."""
         job = self.start_job(job_id)

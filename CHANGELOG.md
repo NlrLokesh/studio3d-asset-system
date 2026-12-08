@@ -220,3 +220,16 @@ All notable project milestones, architectural decisions, and phase completions a
 
 ### Security
 - Hardened `BlenderRunner` subprocess invocation (`--disable-autoexec` alongside `--factory-startup`) and added strict upload extension allowlist + basename sanitization (`_safe_upload_name`) in `src/studio3d/web/app.py` rejecting `.blend` / script uploads cleanly (`400 Bad Request`).
+
+---
+
+## [1.1.1] - 2026-12-08 — ON_HOLD Future SaaS Separation & Local Studio Polish
+
+### Added
+- **Explicit `ON_HOLD` Future Task Separation (`src/studio3d/control_center/{seed_data.py, service.py}`):** Marked all `55` future Cloud/SaaS/Marketplace/Own-AI milestones (`50` across Phases 5–8 + `5` future cloud/paid tasks in Phase 3) as `ON_HOLD` (`[On Hold — Future ...]`), skipped during automated verification sweeps so they remain cleanly at `0.0%` for Founder reference while surfacing **`Local Studio Ready %`** alongside full SaaS vision %.
+- **Seed Criteria Sync:** Updated `ControlCenterService.ensure_seeded()` to upsert acceptance criteria changes cleanly and retire migrated legacy criteria (`CRT-PH1-TXT-2`, `CRT-PH3-QUE-2`) from existing Vault databases.
+- **Local Prompt Color Builder (`src/studio3d/blender_engine/scripts/builders.py`):** Added `_infer_prompt_color` so text prompts specifying colors (`red`, `blue`, `green`, `gold`, `yellow`, `orange`, `black`, `white`, `silver`) drive procedural PBR surface colors cleanly offline.
+- **Worker Resilience, Cancellation & Confirmed Asset Delete (`core/jobs.py`, `web/app.py`, `web/static/*`):** Added startup `JobManager.recover_stale_running_jobs()`, `POST /api/jobs/{job_id}/cancel`, `DELETE /api/assets/{asset_id}?confirm=true`, and background `Full Verify` (`background: true`) with live UI status polling (`?v=0.9.9`), 1-click Subscription Preset buttons (`applyPlanPreset`), Stage quick `★/☆` Favorite & `Download GLB`, Vault `QA Report Breakdown` + confirmed delete, and Ops queued job Cancel controls.
+
+### Fixed
+- Removed two duplicate `@app.delete("/api/assets/{asset_id}")` route definitions in `src/studio3d/web/app.py` so OpenAPI schema generation remains clean.

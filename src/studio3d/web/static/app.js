@@ -233,7 +233,11 @@ window.previewInStudio = async function (assetId) {
             <strong>${esc(a.asset_id)}</strong> <span class="badge">${esc(a.public_ast_id || "")}</span> — ${esc(a.name)}
             <span class="badge ${v.lifecycle_state === "APPROVED" ? "ok" : "warn"}">${esc(v.version_tag)} • ${esc(v.lifecycle_state)}</span>
           </div>
-          <button class="btn" onclick="openInInspector('${esc(a.asset_id)}')">Vault Inspector &amp; Export</button>
+          <div class="btn-row" style="margin:0">
+            <button class="btn" onclick="toggleStudioFavorite('${esc(a.asset_id)}', ${!a.is_favorite})">${a.is_favorite ? "★" : "☆"}</button>
+            ${glbUrl ? `<a class="btn secondary" href="${glbUrl}" download>Download GLB</a>` : ""}
+            <button class="btn" onclick="openInInspector('${esc(a.asset_id)}')">Vault Inspector</button>
+          </div>
         </div>
         <div class="stage-toolbar" id="studio-stage-toolbar">
           <button type="button" class="btn active-mode" data-mode="textured">Textured</button>
@@ -604,8 +608,13 @@ window.loadAssetDetail = async function (assetId, version = null) {
       <button class="btn primary" onclick="exportUnity('${esc(a.asset_id)}','${esc(v.version_tag)}')">Export Unity 6 Package</button>
       ${glbUrl ? `<a class="btn secondary" href="${glbUrl}" download>Download GLB</a>` : ""}
       ${rigUrl ? `<a class="btn secondary" href="${rigUrl}" download>Download Rigged GLB</a>` : ""}
+      <button class="btn danger" onclick="deleteAssetUI('${esc(a.asset_id)}')">Delete Asset</button>
     </div>
     <div id="asset-export-msg" class="muted" style="margin-top:6px"></div>
+    <details class="compact-box" style="margin-top:10px">
+      <summary>QA Report Breakdown (${d.qa_report ? (d.qa_report.overall_pass ? "PASS" : "FAIL") : "None"})</summary>
+      <pre class="code-block" style="margin-top:8px;max-height:220px">${esc(JSON.stringify(d.qa_report || { note: "No QA report recorded." }, null, 2))}</pre>
+    </details>
     <h3 style="margin-top:14px">Files (SHA-256 Verified)</h3>
     <div style="max-height:140px;overflow:auto">
       ${d.files.map((f) => `
@@ -618,10 +627,24 @@ window.loadAssetDetail = async function (assetId, version = null) {
   init3DViewer(document.getElementById("viewer-3d-box"), glbUrl);
 };
 
+window.toggleStudioFavorite = async function (assetId, fav) {
+  await api(`/api/assets/${encodeURIComponent(assetId)}/favorite`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ favorite: fav }) });
+  await loadStudioData();
+  await previewInStudio(assetId);
+};
 window.toggleAssetFavorite = async function (assetId, fav) {
   await api(`/api/assets/${encodeURIComponent(assetId)}/favorite`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ favorite: fav }) });
   await loadAssetDetail(assetId);
   searchAssets();
+};
+window.deleteAssetUI = async function (assetId) {
+  if (!confirm(`Permanently delete ${assetId} from Vault & Disk? Use Archive instead if you want to keep history.`)) return;
+  await api(`/api/assets/${encodeURIComponent(assetId)}?confirm=true`, { method: "DELETE" });
+  document.getElementById("asset-detail-body").style.display = "none";
+  document.getElementById("asset-detail-empty").style.display = "block";
+  if (currentStudioPreviewId === assetId) currentStudioPreviewId = null;
+  await searchAssets();
+  await loadHealthAndHome();
 };
 window.archiveAssetUI = async function (assetId) {
   await api(`/api/assets/${encodeURIComponent(assetId)}/archive`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ reason: "Archived from Vault UI" }) });
@@ -707,6 +730,29 @@ window.loadEnginesOverview = async function () {
   startCountdownLoop();
 };
 
+window.applyPlanPreset = function (presetKey) {
+  const nextDay = new Date(Date.now() + 24 * 3600 * 1000).toISOString().slice(0, 16);
+  const nextMonth = new Date(Date.now() + 30 * 24 * 3600 * 1000).toISOString().slice(0, 16);
+  const set = (id, v) => { const el = document.getElementById(id); if (el) el.value = v; };
+  if (presetKey === "hf_free") {
+    set("pl-key", "hf_zerogpu"); set("pl-name", "Free HF Token ZeroGPU"); set("pl-unit", "sec");
+    set("pl-limit", 300); set("pl-used", 0); set("pl-cost", 0); set("pl-reset", nextDay); set("pl-expiry", "");
+    document.getElementById("pl-paid").checked = false; document.getElementById("pl-active").checked = true;
+  } else if (presetKey === "hf_pro") {
+    set("pl-key", "hf_zerogpu"); set("pl-name", "Hugging Face PRO (ZeroGPU 25m/day)"); set("pl-unit", "sec");
+    set("pl-limit", 1500); set("pl-used", 0); set("pl-cost", 9); set("pl-reset", nextDay); set("pl-expiry", nextMonth);
+    document.getElementById("pl-paid").checked = true; document.getElementById("pl-active").checked = true;
+  } else if (presetKey === "tripo") {
+    set("pl-key", "tripo_v3"); set("pl-name", "Tripo v3 Pay-As-You-Go"); set("pl-unit", "credits");
+    set("pl-limit", 1000); set("pl-used", 0); set("pl-cost", 10); set("pl-reset", ""); set("pl-expiry", "");
+    document.getElementById("pl-paid").checked = true; document.getElementById("pl-active").checked = true;
+  } else if (presetKey === "meshy") {
+    set("pl-key", "meshy_v2"); set("pl-name", "Meshy Pro Monthly"); set("pl-unit", "credits");
+    set("pl-limit", 1000); set("pl-used", 0); set("pl-cost", 20); set("pl-reset", nextMonth); set("pl-expiry", nextMonth);
+    document.getElementById("pl-paid").checked = true; document.getElementById("pl-active").checked = true;
+  }
+};
+
 document.getElementById("plan-upsert-form").addEventListener("submit", async (e) => {
   e.preventDefault();
   const toIso = (val) => val ? new Date(val).toISOString() : null;
@@ -738,17 +784,17 @@ window.loadControlCenter = async function () {
   const s = controlCenterCache.summary;
   document.getElementById("cc-kpis").innerHTML = `
     <div class="kpi">
-      <div class="label">Verified Complete %</div>
-      <div class="val" style="color:#6ee7b7">${s.verified_pct}% <span class="muted" style="font-size:12px">(${s.verified}/${s.total})</span></div>
-      <div class="progress-track" style="margin-top:6px"><div class="progress-fill" style="width:${s.verified_pct}%"></div></div>
+      <div class="label">Local Studio Ready (Active Core)</div>
+      <div class="val" style="color:#6ee7b7">${s.local_verified_pct}% <span class="muted" style="font-size:12px">(${s.verified}/${s.local_active_total})</span></div>
+      <div class="progress-track" style="margin-top:6px"><div class="progress-fill" style="width:${s.local_verified_pct}%"></div></div>
     </div>
     <div class="kpi">
-      <div class="label">Implemented % (incl. Unverified)</div>
-      <div class="val" style="color:#93c5fd">${s.implementation_pct}% <span class="muted" style="font-size:12px">(${s.implemented_not_verified} waiting verify)</span></div>
-      <div class="progress-track" style="margin-top:6px"><div class="progress-fill blue" style="width:${s.implementation_pct}%"></div></div>
+      <div class="label">Full SaaS Vision Progress</div>
+      <div class="val" style="color:#93c5fd">${s.verified_pct}% <span class="muted" style="font-size:12px">(${s.verified}/${s.total} • impl ${s.implementation_pct}%)</span></div>
+      <div class="progress-track" style="margin-top:6px"><div class="progress-fill blue" style="width:${s.verified_pct}%"></div></div>
     </div>
-    <div class="kpi"><div class="label">Blockers / Needs Review</div><div class="val" style="color:${s.blocked ? "#fca5a5" : "#cbd5e1"}">${s.blocked}</div></div>
-    <div class="kpi"><div class="label">Not Started / Planned</div><div class="val">${s.not_started} <span class="muted" style="font-size:12px">(${s.in_progress} active)</span></div></div>
+    <div class="kpi"><div class="label">On Hold (Future Cloud / SaaS)</div><div class="val" style="color:#93c5fd">${s.on_hold} <span class="muted" style="font-size:12px">held for G4–G8</span></div></div>
+    <div class="kpi"><div class="label">Blockers / Incomplete Active</div><div class="val" style="color:${s.blocked ? "#fca5a5" : "#cbd5e1"}">${s.blocked} <span class="muted" style="font-size:12px">(${s.implemented_not_verified + s.in_progress + s.not_started} pending)</span></div></div>
   `;
   renderControlCenterView();
 };
@@ -764,6 +810,7 @@ function statusBadge(st) {
   if (st === "VERIFIED_COMPLETE") return `<span class="badge ok">VERIFIED COMPLETE</span>`;
   if (st === "IMPLEMENTED_NOT_VERIFIED") return `<span class="badge warn">IMPLEMENTED — NOT VERIFIED</span>`;
   if (st === "IN_PROGRESS") return `<span class="badge info">IN PROGRESS</span>`;
+  if (st === "ON_HOLD") return `<span class="badge" style="background:#1e293b;color:#94a3b8">ON HOLD (FUTURE)</span>`;
   if (st === "BLOCKED" || st === "NEEDS_REVIEW") return `<span class="badge err">${esc(st.replace(/_/g, " "))}</span>`;
   return `<span class="badge">${esc(st.replace(/_/g, " "))}</span>`;
 }
@@ -772,6 +819,7 @@ function taskRowHtml(t) {
   const icon = t.status === "VERIFIED_COMPLETE" ? "✅"
     : t.status === "IMPLEMENTED_NOT_VERIFIED" ? "🧪"
     : t.status === "IN_PROGRESS" ? "⏳"
+    : t.status === "ON_HOLD" ? "⏸️"
     : t.status === "BLOCKED" || t.status === "NEEDS_REVIEW" ? "⚠️" : "☐";
   return `
     <div class="cc-task-row" onclick="openTaskModal('${esc(t.task_id)}')">
@@ -878,13 +926,32 @@ window.renderControlCenterView = function () {
 
 window.runControlVerification = async function (scope, taskId = null) {
   const msg = document.getElementById("cc-verify-msg");
-  msg.textContent = scope === "full"
-    ? "Running real pytest + capability + vault audit verification (may take 30–180s)..."
-    : "Running real fast capability + vault integrity verification...";
+  const prevRunId = controlCenterCache?.verification_runs?.[0]?.run_id || null;
+  if (scope === "full" && !taskId) {
+    msg.textContent = "Running full pytest + Blender QA suite in background (updating automatically when finished)...";
+    await api("/api/control-center/verify", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ scope, task_id: taskId, background: true }),
+    });
+    const poll = async () => {
+      const ov = await api("/api/control-center/overview");
+      const latest = ov.verification_runs?.[0];
+      if (latest && latest.run_id !== prevRunId) {
+        msg.textContent = `Full Run ${latest.run_id} finished: checked=${latest.summary.tasks_checked}, verified=${latest.summary.verified_complete}, reopened=${latest.summary.reopened}`;
+        await loadControlCenter();
+      } else {
+        setTimeout(poll, 3500);
+      }
+    };
+    setTimeout(poll, 3500);
+    return;
+  }
+  msg.textContent = "Running real capability & vault checks...";
   const res = await api("/api/control-center/verify", {
     method: "POST",
     headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ scope, task_id: taskId }),
+    body: JSON.stringify({ scope, task_id: taskId, background: false }),
   });
   msg.textContent = `Run ${res.run_id} finished: checked=${res.summary.tasks_checked}, verified=${res.summary.verified_complete}, reopened=${res.summary.reopened}`;
   await loadControlCenter();
@@ -985,11 +1052,16 @@ window.integrateUnity = async function (verify) {
   loadUnityStatus();
 };
 
+window.cancelJobUI = async function (jobId) {
+  await api(`/api/jobs/${encodeURIComponent(jobId)}/cancel`, { method: "POST" });
+  loadOpsTabs();
+};
+
 window.loadOpsTabs = async function () {
   const [jobs, errs, logs] = await Promise.all([api("/api/jobs?limit=40"), api("/api/errors"), api("/api/logs?lines=80")]);
   document.getElementById("jobs-table-wrap").innerHTML = `<table>
-    <thead><tr><th>Job ID</th><th>Type</th><th>Status</th><th>Asset ID</th><th>Created</th></tr></thead>
-    <tbody>${jobs.jobs.map((j) => `<tr><td><code>${esc(j.job_id)}</code></td><td>${esc(j.job_type)}</td><td><span class="badge ${j.status === "SUCCEEDED" ? "ok" : j.status === "FAILED" ? "err" : "warn"}">${esc(j.status)}</span></td><td>${esc(j.payload_json?.asset_id || "-")}</td><td>${esc(j.created_at)}</td></tr>`).join("")}</tbody></table>`;
+    <thead><tr><th>Job ID</th><th>Type</th><th>Status</th><th>Asset ID</th><th>Created</th><th>Action</th></tr></thead>
+    <tbody>${jobs.jobs.map((j) => `<tr><td><code>${esc(j.job_id)}</code></td><td>${esc(j.job_type)}</td><td><span class="badge ${j.status === "SUCCEEDED" ? "ok" : j.status === "FAILED" ? "err" : "warn"}">${esc(j.status)}</span></td><td>${esc(j.payload_json?.asset_id || "-")}</td><td>${esc(j.created_at)}</td><td>${j.status === "QUEUED" ? `<button class="btn danger" style="padding:2px 7px;font-size:11px" onclick="cancelJobUI('${esc(j.job_id)}')">Cancel</button>` : "-"}</td></tr>`).join("")}</tbody></table>`;
   document.getElementById("errors-pre").textContent = JSON.stringify(errs, null, 2);
   document.getElementById("logs-pre").textContent = logs.lines.join("\n") || "No log entries yet.";
 };

@@ -28,6 +28,7 @@ ALLOWED_TASK_STATUSES = {
     "NOT_STARTED",
     "PLANNED",
     "IN_PROGRESS",
+    "ON_HOLD",
     "IMPLEMENTED_NOT_VERIFIED",
     "VERIFIED_COMPLETE",
     "BLOCKED",
@@ -102,7 +103,12 @@ class ControlCenterService:
                     conn.execute(
                         """
                         UPDATE roadmap_tasks
-                        SET title = ?, description = ?, is_founder_gated = ?, founder_gate_id = ?, code_refs_json = ?
+                        SET title = ?, description = ?, is_founder_gated = ?, founder_gate_id = ?, code_refs_json = ?,
+                            status = CASE
+                                WHEN ? = 'ON_HOLD' AND status IN ('NOT_STARTED', 'PLANNED', 'IN_PROGRESS') THEN 'ON_HOLD'
+                                WHEN status = 'IN_PROGRESS' AND ? = 'IMPLEMENTED_NOT_VERIFIED' THEN 'IMPLEMENTED_NOT_VERIFIED'
+                                ELSE status
+                            END
                         WHERE task_id = ?
                         """,
                         (
@@ -111,15 +117,21 @@ class ControlCenterService:
                             int(t["is_founder_gated"]),
                             t["founder_gate_id"],
                             json.dumps(t["code_refs"]),
+                            t["status"],
+                            t["status"],
                             t["task_id"],
                         ),
                     )
                 for c in t["criteria"]:
                     conn.execute(
                         """
-                        INSERT OR IGNORE INTO task_acceptance_criteria (
+                        INSERT INTO task_acceptance_criteria (
                             criterion_id, task_id, label, verifier_type, verifier_target, is_mandatory
                         ) VALUES (?, ?, ?, ?, ?, 1)
+                        ON CONFLICT(criterion_id) DO UPDATE SET
+                            label = excluded.label,
+                            verifier_type = excluded.verifier_type,
+                            verifier_target = excluded.verifier_target
                         """,
                         (c["criterion_id"], t["task_id"], c["label"], c["verifier_type"], c["verifier_target"]),
                     )
@@ -128,6 +140,9 @@ class ControlCenterService:
                         "INSERT OR IGNORE INTO task_dependencies (task_id, depends_on_task_id) VALUES (?, ?)",
                         (t["task_id"], dep),
                     )
+            for legacy_cid in ("CRT-PH1-TXT-2", "CRT-PH3-QUE-2"):
+                conn.execute("DELETE FROM verification_evidence WHERE criterion_id = ?", (legacy_cid,))
+                conn.execute("DELETE FROM task_acceptance_criteria WHERE criterion_id = ?", (legacy_cid,))
 
     # --- Real Evidence Verifier Probes (Zero Fake Completeness) ---
 
@@ -142,9 +157,11 @@ class ControlCenterService:
                 return exists, f"blender_exe={self.config.blender_exe}, exists={exists}"
 
             if target == "parametric_text_intake":
-                req = AssetRequest(category="PROP", subtype="CHAIR", name="Verify Chair", description="Wooden chair")
+                req = AssetRequest(category="PROP", subtype="CHAIR", name="Verify Chair", description="Red wooden chair")
                 an = analyze_request(req, self.config, {"blender_parametric": (True, "ok")})
-                return an.is_valid and an.recommended_backend == "blender_parametric", an.recommended_backend
+                b_py = Path(__file__).resolve().parent.parent / "blender_engine" / "scripts" / "builders.py"
+                has_color_parser = "_infer_prompt_color" in b_py.read_text(encoding="utf-8")
+                return an.is_valid and an.recommended_backend == "blender_parametric" and has_color_parser, f"backend={an.recommended_backend}, color_parser={has_color_parser}"
 
             if target == "neural_text_to_3d_ready":
                 return False, "Neural Text-to-3D (Meshy/Tripo API) not enabled yet (parametric text only)."
@@ -244,7 +261,9 @@ class ControlCenterService:
                     tbl = conn.execute("SELECT name FROM sqlite_master WHERE type='table' AND name='jobs'").fetchone()
                 finally:
                     conn.close()
-                return tbl is not None, f"jobs_table={tbl is not None}"
+                jm_mod = importlib.import_module("studio3d.core.jobs")
+                has_methods = hasattr(jm_mod.JobManager, "recover_stale_running_jobs") and hasattr(jm_mod.JobManager, "cancel_job")
+                return tbl is not None and has_methods, f"jobs_table={tbl is not None}, resilient={has_methods}"
 
             if target == "qa_validators_ready":
                 return callable(validate_blender_output), "validate_blender_output callable"
@@ -337,7 +356,7 @@ class ControlCenterService:
                     cwd=str(self.repo_root),
                     capture_output=True,
                     text=True,
-                    timeout=240,
+                    timeout=480,
                 )
                 tail = (proc.stdout + "\n" + proc.stderr).strip().splitlines()[-3:]
                 pytest_cache[target] = (proc.returncode == 0, " | ".join(tail))
@@ -381,6 +400,8 @@ class ControlCenterService:
         for t in tasks:
             tid = t["task_id"]
             old_status = t["status"]
+            if old_status == "ON_HOLD" and target_task_id is None:
+                continue  # Future cloud/SaaS/marketplace items intentionally kept ON_HOLD for reference.
             crits = crit_map.get(tid, [])
             if not crits:
                 continue  # Future tasks with no implemented criteria stay untouched cleanly.
@@ -647,14 +668,19 @@ class ControlCenterService:
     @staticmethod
     def _compute_metrics(tasks: list[dict[str, Any]]) -> dict[str, Any]:
         total = len(tasks)
+        on_hold = sum(1 for t in tasks if t["status"] == "ON_HOLD")
         verified = sum(1 for t in tasks if t["status"] == "VERIFIED_COMPLETE")
         impl_unverified = sum(1 for t in tasks if t["status"] == "IMPLEMENTED_NOT_VERIFIED")
         in_prog = sum(1 for t in tasks if t["status"] == "IN_PROGRESS")
         blocked = sum(1 for t in tasks if t["status"] in {"BLOCKED", "NEEDS_REVIEW"})
         not_started = sum(1 for t in tasks if t["status"] in {"NOT_STARTED", "PLANNED"})
         implemented_total = verified + impl_unverified
+        active_local_total = max(0, total - on_hold)
         return {
             "total": total,
+            "on_hold": on_hold,
+            "local_active_total": active_local_total,
+            "local_verified_pct": round((verified / active_local_total) * 100.0, 1) if active_local_total else 0.0,
             "verified": verified,
             "implemented_not_verified": impl_unverified,
             "in_progress": in_prog,

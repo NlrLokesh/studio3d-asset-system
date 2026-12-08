@@ -12,7 +12,8 @@ from PIL import Image
 
 from studio3d.control_center.service import ControlCenterService
 from studio3d.core.config import load_config
-from studio3d.core.models import LifecycleState
+from studio3d.core.jobs import JobManager
+from studio3d.core.models import JobStatus, LifecycleState
 from studio3d.generation.engine_advisor import EngineRegistryService
 from studio3d.registry.asset_library import AssetLibrary
 from studio3d.registry.database import SCHEMA_VERSION, DatabaseManager
@@ -132,15 +133,19 @@ def test_control_center_strict_verification_regression_and_gates(tmp_path: Path)
     cc = ControlCenterService(db, storage, cfg)
     ov0 = cc.get_overview()
     assert len(ov0["phases"]) == 8
+    assert ov0["summary"]["on_hold"] >= 50
+    assert "local_active_total" in ov0["summary"] and "local_verified_pct" in ov0["summary"]
+    assert cc.get_task_detail("TSK-PH5-REG")["task"]["status"] == "ON_HOLD"
     # Phases 5-8 must NEVER be inflated as completed
     for ph in ov0["phases"]:
         if ph["phase_code"] in {"PH5", "PH6", "PH7", "PH8"}:
             assert ph["verified_pct"] == 0.0
             assert ph["implementation_pct"] == 0.0
 
-    # Quick verify upgrades fast non-pytest tasks, while leaving pytest tasks IMPLEMENTED_NOT_VERIFIED
+    # Quick verify upgrades fast non-pytest tasks, while skipping ON_HOLD future tasks
     run_q = cc.run_verification(scope="quick")
     assert run_q["summary"]["tasks_checked"] > 0
+    assert cc.get_task_detail("TSK-PH5-REG")["task"]["status"] == "ON_HOLD"
     ov1 = cc.get_overview()
     assert ov1["summary"]["implementation_pct"] >= ov1["summary"]["verified_pct"]
 
@@ -178,6 +183,28 @@ def test_control_center_strict_verification_regression_and_gates(tmp_path: Path)
     assert cc.get_task_detail("TSK-PH5-REG")["task"]["status"] == "VERIFIED_COMPLETE"
 
 
+def test_job_stale_recovery_and_local_text_intake(tmp_path: Path) -> None:
+    cfg = load_config(overrides={"vault_root": str(tmp_path / "vault"), "log_dir": str(tmp_path / "logs")})
+    storage = VaultStorage(cfg.vault_root)
+    storage.initialize_vault()
+    db = DatabaseManager(storage.db_path)
+    db.initialize()
+
+    jm = JobManager(db)
+    running_job = jm.create_job("GENERATE", payload={"prompt": "red helmet"})
+    jm.start_job(running_job.job_id)
+    assert jm.recover_stale_running_jobs("Restart test") == 1
+    recovered = jm.get_job(running_job.job_id)
+    assert recovered.status == JobStatus.FAILED
+    assert recovered.error_message == "Restart test"
+    assert jm.recover_stale_running_jobs("Restart test") == 0
+
+    cc = ControlCenterService(db, storage, cfg)
+    txt_run = cc.run_verification(scope="task", target_task_id="TSK-PH1-TXT23D")
+    assert txt_run["overall_pass"] is True
+    assert cc.get_task_detail("TSK-PH1-TXT23D")["task"]["status"] == "VERIFIED_COMPLETE"
+
+
 def test_v3_api_routes_and_clean_ui_markers(tmp_path: Path) -> None:
     cfg = load_config(overrides={"vault_root": str(tmp_path / "vault"), "log_dir": str(tmp_path / "logs")})
     app = create_app(config_override=cfg)
@@ -210,3 +237,19 @@ def test_v3_api_routes_and_clean_ui_markers(tmp_path: Path) -> None:
     assert bad.status_code == 400
     assert client.get("/api/materials").status_code == 200
     assert client.get("/api/engines/benchmarks").status_code == 200
+
+    # Asset delete confirmation guard + queued job cancellation API
+    cfg_live = load_config(overrides={"vault_root": str(tmp_path / "vault"), "log_dir": str(tmp_path / "logs")})
+    storage_live = VaultStorage(cfg_live.vault_root)
+    db_live = DatabaseManager(storage_live.db_path)
+    lib_live = AssetLibrary(storage_live, db_live)
+    aid = _make_sample_asset(lib_live, tmp_path, name="Temp Test Crate")
+    assert client.delete(f"/api/assets/{aid}").status_code == 400
+    deleted = client.delete(f"/api/assets/{aid}", params={"confirm": "true"})
+    assert deleted.status_code == 200
+    assert deleted.json()["deleted_asset_id"] == aid
+
+    queued_job = JobManager(db_live).create_job("GENERATE", payload={"name": "Cancel Me"})
+    cancelled = client.post(f"/api/jobs/{queued_job.job_id}/cancel")
+    assert cancelled.status_code == 200
+    assert cancelled.json()["status"] == "CANCELLED"

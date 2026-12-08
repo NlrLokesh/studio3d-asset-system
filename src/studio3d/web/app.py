@@ -130,6 +130,7 @@ class EnginePlanBody(BaseModel):
 class VerifyRunBody(BaseModel):
     scope: str = "quick"  # quick | full | task
     task_id: Optional[str] = None
+    background: bool = False
 
 
 class GateDecisionBody(BaseModel):
@@ -192,7 +193,9 @@ def create_app(
     cfg0 = _get_cfg()
     configure_logging(cfg0.log_dir, cfg0.log_level, console=False)
     VaultStorage(cfg0.vault_root).initialize_vault()
-    DatabaseManager(VaultStorage(cfg0.vault_root).db_path).initialize()
+    _init_db = DatabaseManager(VaultStorage(cfg0.vault_root).db_path)
+    _init_db.initialize()
+    JobManager(_init_db).recover_stale_running_jobs()
 
     # Single-worker executor protects 16 GB RAM from concurrent Blender/Unity runs.
     executor = ThreadPoolExecutor(max_workers=1, thread_name_prefix="studio3d-worker")
@@ -520,6 +523,14 @@ def create_app(
         except Studio3DError as exc:
             raise HTTPException(status_code=400, detail=str(exc)) from exc
 
+    @app.delete("/api/assets/{asset_id}")
+    def api_delete_asset(asset_id: str, confirm: bool = Query(False)) -> dict[str, Any]:
+        _, _, _, lib, _, _ = _services()
+        try:
+            return lib.delete_asset(asset_id, confirm=confirm)
+        except Studio3DError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+
     @app.get("/api/projects")
     def api_list_projects() -> dict[str, Any]:
         _, _, _, lib, _, _ = _services()
@@ -598,6 +609,14 @@ def create_app(
         except Studio3DError as exc:
             raise HTTPException(status_code=400, detail=str(exc)) from exc
 
+    @app.delete("/api/assets/{asset_id}")
+    def api_delete_asset(asset_id: str, confirm: bool = Query(False)) -> dict[str, Any]:
+        _, _, _, lib, _, _ = _services()
+        try:
+            return lib.delete_asset(asset_id, confirm=confirm)
+        except Studio3DError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+
     @app.get("/api/compare")
     def api_compare(
         left_id: str = Query(...),
@@ -638,6 +657,14 @@ def create_app(
                 dest_path=str(dest),
             )
             return {"status": "ok", "export_id": exp["export_id"], "package_dir": str(dest), "manifest": str(manifest)}
+        except Studio3DError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+    @app.delete("/api/assets/{asset_id}")
+    def api_delete_asset(asset_id: str, confirm: bool = Query(False)) -> dict[str, Any]:
+        _, _, _, lib, _, _ = _services()
+        try:
+            return lib.delete_asset(asset_id, confirm=confirm)
         except Studio3DError as exc:
             raise HTTPException(status_code=400, detail=str(exc)) from exc
 
@@ -682,6 +709,14 @@ def create_app(
     def api_jobs(limit: int = Query(50, ge=1, le=500)) -> dict[str, Any]:
         _, _, _, _, jm, _ = _services()
         return {"jobs": [j.model_dump() for j in jm.list_jobs(limit=limit)]}
+
+    @app.post("/api/jobs/{job_id}/cancel")
+    def api_cancel_job(job_id: str) -> dict[str, Any]:
+        _, _, _, _, jm, _ = _services()
+        try:
+            return jm.cancel_job(job_id).model_dump()
+        except Studio3DError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
 
     @app.get("/api/logs")
     def api_logs(lines: int = Query(150, ge=1, le=1000)) -> dict[str, Any]:
@@ -804,6 +839,14 @@ def create_app(
         except Studio3DError as exc:
             raise HTTPException(status_code=400, detail=str(exc)) from exc
 
+    @app.delete("/api/assets/{asset_id}")
+    def api_delete_asset(asset_id: str, confirm: bool = Query(False)) -> dict[str, Any]:
+        _, _, _, lib, _, _ = _services()
+        try:
+            return lib.delete_asset(asset_id, confirm=confirm)
+        except Studio3DError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+
     @app.post("/api/backups/restore")
     def api_restore_backup(body: BackupActionBody) -> dict[str, Any]:
         _, storage, _, _, _, bm = _services()
@@ -811,6 +854,14 @@ def create_app(
         try:
             bm.restore_database(snap_dir, verify_first=True)
             return {"status": "ok", "restored_from": body.snapshot_name}
+        except Studio3DError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+    @app.delete("/api/assets/{asset_id}")
+    def api_delete_asset(asset_id: str, confirm: bool = Query(False)) -> dict[str, Any]:
+        _, _, _, lib, _, _ = _services()
+        try:
+            return lib.delete_asset(asset_id, confirm=confirm)
         except Studio3DError as exc:
             raise HTTPException(status_code=400, detail=str(exc)) from exc
 
@@ -890,6 +941,14 @@ def create_app(
     def api_control_center_verify(body: VerifyRunBody) -> dict[str, Any]:
         cfg, storage, db, *_ = _services()
         svc = ControlCenterService(db, storage, cfg)
+        if body.background:
+            def _bg_verify() -> None:
+                try:
+                    svc.run_verification(scope=body.scope, target_task_id=body.task_id, triggered_by="DASHBOARD")
+                except Exception as exc:
+                    logger.error("Background control center verification failed: %s", exc)
+            executor.submit(_bg_verify)
+            return {"mode": "queued", "scope": body.scope, "task_id": body.task_id}
         return svc.run_verification(scope=body.scope, target_task_id=body.task_id, triggered_by="DASHBOARD")
 
     @app.post("/api/control-center/discover")

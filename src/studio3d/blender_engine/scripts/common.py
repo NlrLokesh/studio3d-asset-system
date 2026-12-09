@@ -397,6 +397,31 @@ def ensure_import_material(
         obj.data.materials.append(mat)
 
 
+def normalize_import_pbr(mesh_objs: list[bpy.types.Object], category: str) -> None:
+    """Fix glTF default Metallic=1.0 / Roughness=1.0 matte fallback on imported AI meshes."""
+    for obj in mesh_objs:
+        for mat in obj.data.materials:
+            if not mat or not mat.use_nodes or not mat.node_tree:
+                continue
+            bsdf = next((n for n in mat.node_tree.nodes if n.type == "BSDF_PRINCIPLED"), None)
+            if not bsdf:
+                continue
+            r_in = bsdf.inputs.get("Roughness")
+            m_in = bsdf.inputs.get("Metallic")
+            # glTF 2.0 leaves metallicFactor=1.0, roughnessFactor=1.0 when omitted; tune unlinked scalars.
+            if r_in and m_in and not r_in.is_linked and not m_in.is_linked:
+                if float(r_in.default_value) >= 0.90 and float(m_in.default_value) >= 0.90:
+                    if category == "VEH":
+                        m_in.default_value = 0.22
+                        r_in.default_value = 0.34
+                        coat = bsdf.inputs.get("Coat Weight")
+                        if coat:
+                            coat.default_value = 0.25
+                    else:
+                        m_in.default_value = 0.05
+                        r_in.default_value = 0.58
+
+
 def create_convex_colliders(
     mesh_objs: list[bpy.types.Object],
     parent_obj: bpy.types.Object | None = None,

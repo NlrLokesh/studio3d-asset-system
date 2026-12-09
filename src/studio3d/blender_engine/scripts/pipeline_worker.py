@@ -87,6 +87,7 @@ def run_pipeline(spec: dict[str, Any]) -> dict[str, Any]:
     if mode == "import":
         common.apply_smooth_shading(mesh_objs, angle_deg=45.0)
         common.ensure_import_material(mesh_objs, spec.get("projection_image_path"))
+        common.normalize_import_pbr(mesh_objs, category)
     uv_ok = common.unwrap_uvs(mesh_objs, overwrite_existing=(mode != "import"))
 
     material_details = common.extract_material_specs(mesh_objs)

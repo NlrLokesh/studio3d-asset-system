@@ -673,9 +673,13 @@ window.loadAssetDetail = async function (assetId, version = null) {
 
   const a = d.asset, v = d.version, wu = d.where_used || {};
   const glbFile = d.files.find((f) => f.role === "glb");
+  const blendFile = d.files.find((f) => f.role === "blend");
+  const fbxFile = d.files.find((f) => f.role === "fbx");
   const rigFile = d.files.find((f) => f.role === "rig");
   const textures = d.files.filter((f) => f.role === "texture");
   const glbUrl = glbFile ? `/api/assets/${encodeURIComponent(a.asset_id)}/versions/${encodeURIComponent(v.version_tag)}/file?rel_path=${encodeURIComponent(glbFile.rel_path)}` : null;
+  const blendUrl = blendFile ? `/api/assets/${encodeURIComponent(a.asset_id)}/versions/${encodeURIComponent(v.version_tag)}/file?rel_path=${encodeURIComponent(blendFile.rel_path)}` : null;
+  const fbxUrl = fbxFile ? `/api/assets/${encodeURIComponent(a.asset_id)}/versions/${encodeURIComponent(v.version_tag)}/file?rel_path=${encodeURIComponent(fbxFile.rel_path)}` : null;
   const rigUrl = rigFile ? `/api/assets/${encodeURIComponent(a.asset_id)}/versions/${encodeURIComponent(v.version_tag)}/file?rel_path=${encodeURIComponent(rigFile.rel_path)}` : null;
   const previews = d.files.filter((f) => f.role === "preview");
   const meshHealth = v.texture_info_json?.mesh_health || {};
@@ -746,10 +750,16 @@ window.loadAssetDetail = async function (assetId, version = null) {
           </span>
         </div>`).join("")}
     </div>
-    <h3 style="margin-top:14px">Export &amp; Downloads</h3>
+    <h3 style="margin-top:14px">Export &amp; Downloads (Blender / Unity)</h3>
+    <div class="muted" style="font-size:11px;margin-bottom:8px">
+      Vault Folder: <code>${esc(d.version_dir || "")}</code>
+      <button class="btn" style="padding:2px 8px;font-size:11px;margin-left:6px" onclick="navigator.clipboard?.writeText(${JSON.stringify(String(d.version_dir || ""))});document.getElementById('asset-export-msg').textContent='Copied Vault folder path to clipboard.';">Copy Path</button>
+    </div>
     <div class="btn-row">
       <button class="btn primary" onclick="exportUnity('${esc(a.asset_id)}','${esc(v.version_tag)}')">Export Unity 6 Package</button>
       ${glbUrl ? `<a class="btn secondary" href="${glbUrl}" download>Download GLB</a>` : ""}
+      ${blendUrl ? `<a class="btn" href="${blendUrl}" download>Download .blend (Blender)</a>` : ""}
+      ${fbxUrl ? `<a class="btn" href="${fbxUrl}" download>Download .fbx (Unity)</a>` : ""}
       ${rigUrl ? `<a class="btn secondary" href="${rigUrl}" download>Download Rigged GLB</a>` : ""}
       <button class="btn danger" onclick="deleteAssetUI('${esc(a.asset_id)}')">Delete Asset</button>
     </div>

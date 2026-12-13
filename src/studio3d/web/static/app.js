@@ -617,6 +617,9 @@ async function init3DViewer(container, glbUrl, toolbarEl = null) {
       gltf.scene.traverse((child) => { if (child.isMesh) meshOriginals.push({ mesh: child, mat: child.material }); });
       scene.add(gltf.scene);
       fitDist = Math.max(size.length() * 1.15, 1.2);
+      camera.near = Math.max(0.01, fitDist * 0.002);
+      camera.far = Math.max(200, fitDist * 12);
+      camera.updateProjectionMatrix();
       camera.position.set(fitDist * 0.72, Math.max(size.y * 0.75, fitDist * 0.45), fitDist * 0.72);
       controls.target.set(0, size.y * 0.45, 0);
       controls.update();

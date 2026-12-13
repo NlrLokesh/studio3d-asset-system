@@ -48,6 +48,33 @@ def import_model(filepath: str) -> list[bpy.types.Object]:
     return [obj for obj in bpy.data.objects if obj not in before]
 
 
+def strip_studio_floor_planes(mesh_objs: list[bpy.types.Object]) -> list[bpy.types.Object]:
+    """Remove oversized studio ground/backdrop slabs (e.g. 200m Studio_Ground) when real meshes exist."""
+    if len(mesh_objs) <= 1:
+        return mesh_objs
+    kept: list[bpy.types.Object] = []
+    dropped: list[bpy.types.Object] = []
+    for obj in mesh_objs:
+        name_l = obj.name.lower()
+        corners = [obj.matrix_world @ Vector(c) for c in obj.bound_box]
+        xs = [p.x for p in corners]
+        ys = [p.y for p in corners]
+        zs = [p.z for p in corners]
+        span_xy = max(max(xs) - min(xs), max(ys) - min(ys))
+        height_z = max(zs) - min(zs)
+        is_named_floor = "studio_ground" in name_l or "studio_floor" in name_l
+        is_huge_flat_slab = span_xy >= 25.0 and height_z <= 0.35
+        if is_named_floor or is_huge_flat_slab:
+            dropped.append(obj)
+        else:
+            kept.append(obj)
+    if not kept:
+        return mesh_objs
+    for obj in dropped:
+        bpy.data.objects.remove(obj, do_unlink=True)
+    return kept
+
+
 def count_triangles(mesh_objs: list[bpy.types.Object]) -> int:
     """Count evaluated triangles across mesh objects."""
     depsgraph = bpy.context.evaluated_depsgraph_get()

@@ -52,13 +52,17 @@ def run_pipeline(spec: dict[str, Any]) -> dict[str, Any]:
     elif mode == "import":
         input_path = spec["input_path"]
         imported = common.import_model(input_path)
-        mesh_objs = common.get_mesh_objects(imported)
+        mesh_objs = common.strip_studio_floor_planes(common.get_mesh_objects(imported))
         if not mesh_objs:
             raise RuntimeError(f"No mesh objects found in imported file: {input_path}")
         root_obj = bpy.data.objects.new(f"{asset_name}_Root", None)
         bpy.context.scene.collection.objects.link(root_obj)
         imported_set = set(imported)
         for obj in imported:
+            try:
+                _ = obj.name
+            except ReferenceError:
+                continue
             if obj is not root_obj and (obj.parent is None or obj.parent not in imported_set):
                 obj.parent = root_obj
     else:

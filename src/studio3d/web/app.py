@@ -547,10 +547,12 @@ def create_app(
                 mat_details = brep.get("material_details", [])
                 b_files = brep.get("files", {})
 
-                if model_ext == ".glb":
-                    files_to_commit.append({"role": "glb", "src_path": str(model_path)})
-                elif b_files.get("glb"):
+                if b_files.get("glb"):
                     files_to_commit.append({"role": "glb", "src_path": b_files["glb"]})
+                    if model_ext == ".glb":
+                        files_to_commit.append({"role": "raw_source", "src_path": str(model_path)})
+                elif model_ext == ".glb":
+                    files_to_commit.append({"role": "glb", "src_path": str(model_path)})
 
                 if model_ext == ".fbx":
                     files_to_commit.append({"role": "fbx", "src_path": str(model_path)})

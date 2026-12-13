@@ -179,14 +179,17 @@ window.updateStudioEngineAdvice = async function () {
     const hfReady = Boolean(hf.available);
     const hasToken = Boolean(ai.hf_token_configured);
     const remSec = ai.hf_zerogpu_remaining_sec ?? 0;
+    const cd = ai.hf_server_cooldown || {};
+    const cdText = cd.in_cooldown ? ` • Server Cooldown: <strong data-countdown-target="${esc(cd.cooldown_until)}" data-countdown-prefix=""></strong>` : "";
 
     if (imgCount > 0 && !extCount && !hfReady) {
-      pill.innerHTML = `<strong style="color:#f59e0b">⚠️ Photo-to-3D Offline (${esc(hf.reason || "Unavailable")}):</strong> Generating now will use a generic boxy Blender template instead of your photos. Use Option 1 or Option 2 below!`;
+      pill.innerHTML = `<strong style="color:#f59e0b">⚠️ Photo-to-3D Offline (${esc(hf.reason || "Unavailable")}):</strong> Generating now will use a generic boxy Blender template instead of your photos. Use Option 1 or Option 2 below!${cdText}`;
     } else if (extCount > 0) {
       pill.innerHTML = `<strong>External 3D Model Ready:</strong> Blender 5.3 will automatically scale, retopo, bake PBR, generate LODs + colliders, and save to Vault.`;
     } else {
-      pill.innerHTML = `<strong>Engine Advice (${esc(rec.recommended_engine_id)}):</strong> ${esc(rec.reason)} • HF Quota: <strong>${remSec}s</strong> (${hasToken ? "Token OK" : "No Token"}) <a href="#" onclick="switchTab('engines');return false;" style="color:#93c5fd">Compare Engines</a>`;
+      pill.innerHTML = `<strong>Engine Advice (${esc(rec.recommended_engine_id)}):</strong> ${esc(rec.reason)} • HF Quota: <strong>${remSec}s</strong> (${hasToken ? "Token OK" : "No Token"})${cdText} <a href="#" onclick="switchTab('engines');return false;" style="color:#93c5fd">Compare Engines</a>`;
     }
+    startCountdownLoop();
 
     if (!drawer) return;
     const showWarnDrawer = imgCount > 0 && !extCount && !hfReady && currentStudioMode === "auto";
@@ -225,6 +228,7 @@ window.updateStudioEngineAdvice = async function () {
     } else if (modeToRender === "hf") {
       drawer.innerHTML = `
         <div style="font-weight:700;margin-bottom:4px">2. Built-In Photo-to-3D (HF ZeroGPU): <span class="badge ${hfReady ? "ok" : "warn"}">${hfReady ? `Ready (${remSec}s left)` : esc(hf.reason || "Needs Token / Reset")}</span></div>
+        ${cd.in_cooldown ? `<div class="muted" style="color:#fbbf24;margin-bottom:6px">⏳ Hugging Face server 24h rolling limit reached — resets in <strong data-countdown-target="${esc(cd.cooldown_until)}"></strong> (local 300s counter resets at 5:30 AM IST independently).</div>` : ""}
         <div class="muted" style="margin-bottom:8px">Token status: <strong>${hasToken ? "Saved in Vault" : "Not Set"}</strong> • Get a free Read token at <a href="https://huggingface.co/settings/tokens" target="_blank" rel="noopener" style="color:#93c5fd">huggingface.co/settings/tokens</a> and paste it right here:</div>
         <div class="form-row" style="margin-bottom:6px">
           <input type="password" id="studio-hf-token-input" placeholder="hf_xxxxxxxxxxxxxxxxxxxxxxxxx" style="flex:1" />

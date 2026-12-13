@@ -454,3 +454,29 @@ def test_vault_hf_token_and_multiview_trellis_hunyuan_dispatch(tmp_path: Path) -
     hf2 = HuggingFaceZeroGPUBackend(client_factory=lambda sp: _MVClient(sp, fail_trellis=True))
     _, r2 = GenerationRouter(cfg, backends=[hf2]).generate(req, tmp_path / "mv2")
     assert r2.ai_model_name == "tencent/Hunyuan3D-2mv"
+
+
+def test_hf_zerogpu_server_cooldown_24h_tracking(tmp_path: Path) -> None:
+    cfg = load_config(overrides={"vault_root": str(tmp_path / "vault"), "log_dir": str(tmp_path / "logs")})
+    img = tmp_path / "car.png"
+    Image.new("RGB", (256, 256), color=(60, 140, 80)).save(img)
+
+    class _QuotaHitClient:
+        def predict(self, *args, api_name=None, **kwargs):
+            raise RuntimeError("You have exceeded your ZeroGPU runs limit.")
+
+    hf = HuggingFaceZeroGPUBackend(client_factory=lambda _sp: _QuotaHitClient())
+    router = GenerationRouter(cfg, backends=[hf])
+    req = AssetRequest(category="VEH", subtype="AUTO", name="Cooldown Auto", reference_images=[img])
+
+    with pytest.raises(JobExecutionError):
+        router.generate(req, tmp_path / "s_cd")
+
+    cd = HuggingFaceZeroGPUBackend.get_server_cooldown_info(cfg)
+    assert cd["in_cooldown"] is True and cd["remaining_sec"] > 0
+    ok, reason = hf.is_available(cfg)
+    assert ok is False and "24h ZeroGPU limit" in reason
+
+    HuggingFaceZeroGPUBackend.reset_daily_quota(cfg)
+    assert HuggingFaceZeroGPUBackend.get_server_cooldown_info(cfg)["in_cooldown"] is False
+    assert hf.is_available(cfg)[0] is True

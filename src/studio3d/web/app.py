@@ -252,6 +252,7 @@ def create_app(
             "hf_zerogpu_remaining_sec": hf.get_remaining_quota_sec(cfg),
             "hf_zerogpu_daily_limit_sec": cfg.generation.hf_zerogpu_daily_limit_sec,
             "hf_token_configured": bool(resolve_hf_token(cfg)),
+            "hf_server_cooldown": hf.get_server_cooldown_info(cfg),
             "allow_paid_apis": cfg.generation.allow_paid_apis,
         }
 

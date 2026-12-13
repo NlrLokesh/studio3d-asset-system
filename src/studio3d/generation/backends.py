@@ -8,7 +8,7 @@ import json
 import os
 import shutil
 from abc import ABC, abstractmethod
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any, Optional
 
@@ -219,18 +219,65 @@ class HuggingFaceZeroGPUBackend(GenerationBackend):
         )
 
     @classmethod
+    def get_server_cooldown_info(cls, config: StudioConfig) -> dict[str, Any]:
+        """Return whether HF remote ZeroGPU server rejected this account/IP within the 24h rolling window."""
+        q_file = cls._quota_file(config)
+        if not q_file.is_file():
+            return {"in_cooldown": False, "cooldown_until": None, "remaining_sec": 0}
+        try:
+            data = json.loads(q_file.read_text(encoding="utf-8"))
+        except (OSError, json.JSONDecodeError):
+            return {"in_cooldown": False, "cooldown_until": None, "remaining_sec": 0}
+        until = data.get("server_cooldown_until")
+        if not until:
+            return {"in_cooldown": False, "cooldown_until": None, "remaining_sec": 0}
+        try:
+            dt = datetime.fromisoformat(str(until).replace("Z", "+00:00"))
+            if dt.tzinfo is None:
+                dt = dt.replace(tzinfo=timezone.utc)
+            rem = int((dt - datetime.now(timezone.utc)).total_seconds())
+            if rem > 0:
+                return {"in_cooldown": True, "cooldown_until": dt.isoformat(), "remaining_sec": rem}
+        except ValueError:
+            pass
+        return {"in_cooldown": False, "cooldown_until": None, "remaining_sec": 0}
+
+    @classmethod
+    def _record_server_cooldown(cls, config: StudioConfig, hours: int = 24) -> str:
+        """Persist HF's rolling 24h server cooldown timestamp into hf_zerogpu_quota.json."""
+        q_file = cls._quota_file(config)
+        q_file.parent.mkdir(parents=True, exist_ok=True)
+        today = datetime.now(timezone.utc).strftime("%Y-%m-%d")
+        data: dict[str, Any] = {"date": today, "used_sec": 0}
+        if q_file.is_file():
+            try:
+                old = json.loads(q_file.read_text(encoding="utf-8"))
+                if old.get("date") == today:
+                    data["used_sec"] = int(old.get("used_sec", 0))
+            except (OSError, json.JSONDecodeError):
+                pass
+        until = (datetime.now(timezone.utc) + timedelta(hours=hours)).isoformat()
+        data["server_cooldown_until"] = until
+        q_file.write_text(json.dumps(data, indent=2), encoding="utf-8")
+        return until
+
+    @classmethod
     def reset_daily_quota(cls, config: StudioConfig) -> int:
-        """Reset today's local ZeroGPU quota tracker (e.g. after adding a fresh HF token)."""
+        """Reset today's local ZeroGPU quota tracker and server cooldown timestamp."""
         q_file = cls._quota_file(config)
         today = datetime.now(timezone.utc).strftime("%Y-%m-%d")
         q_file.parent.mkdir(parents=True, exist_ok=True)
         q_file.write_text(
-            json.dumps({"date": today, "used_sec": 0}, indent=2),
+            json.dumps({"date": today, "used_sec": 0, "server_cooldown_until": None}, indent=2),
             encoding="utf-8",
         )
         return config.generation.hf_zerogpu_daily_limit_sec
 
     def is_available(self, config: StudioConfig) -> tuple[bool, str]:
+        cd = self.get_server_cooldown_info(config)
+        if cd["in_cooldown"]:
+            hrs = max(1, round(cd["remaining_sec"] / 3600))
+            return False, f"HF Server 24h ZeroGPU limit reached (~{hrs}h left)"
         if self.get_remaining_quota_sec(config) < self.estimated_sec_per_call:
             return False, "Daily free Hugging Face ZeroGPU quota exhausted"
         if self.client_factory is not None:
@@ -565,7 +612,11 @@ class HuggingFaceZeroGPUBackend(GenerationBackend):
                 errors.append(f"{target_space}: {exc}")
 
         if out_path is None or used_space is None:
-            raise JobExecutionError(f"HF ZeroGPU failed ({'; '.join(errors)})")
+            joined = "; ".join(errors)
+            low = joined.lower()
+            if "zerogpu" in low and any(k in low for k in ("exceeded", "limit", "quota")):
+                self._record_server_cooldown(config, hours=24)
+            raise JobExecutionError(f"HF ZeroGPU failed ({joined})")
 
         self._consume_quota(config, self.estimated_sec_per_call)
         staged_model = staging_dir / f"hf_raw{out_path.suffix.lower() or '.glb'}"

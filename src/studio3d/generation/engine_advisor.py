@@ -271,16 +271,28 @@ class EngineRegistryService:
                     """,
                     p,
                 )
-            # Keep HF plan telemetry synced to live vault tracker + token status.
-            conn.execute(
-                """
-                UPDATE provider_plans
-                SET plan_name = ?, quota_limit = ?, quota_used = ?,
-                    quota_resets_at = COALESCE(quota_resets_at, ?), updated_at = ?
-                WHERE provider_key = 'hf_zerogpu' AND is_paid = 0
-                """,
-                (hf_plan_name, hf_limit, hf_used, _next_utc_midnight_iso(), now),
-            )
+            # Keep HF plan telemetry synced to live vault tracker, token status & 24h server cooldown.
+            cd = HuggingFaceZeroGPUBackend.get_server_cooldown_info(self.config)
+            if cd["in_cooldown"]:
+                conn.execute(
+                    """
+                    UPDATE provider_plans
+                    SET plan_name = ?, quota_limit = ?, quota_used = ?,
+                        quota_resets_at = ?, updated_at = ?
+                    WHERE provider_key = 'hf_zerogpu' AND is_paid = 0
+                    """,
+                    (f"{hf_plan_name} [24h Cooldown]", hf_limit, hf_limit, cd["cooldown_until"], now),
+                )
+            else:
+                conn.execute(
+                    """
+                    UPDATE provider_plans
+                    SET plan_name = ?, quota_limit = ?, quota_used = ?,
+                        quota_resets_at = COALESCE(quota_resets_at, ?), updated_at = ?
+                    WHERE provider_key = 'hf_zerogpu' AND is_paid = 0
+                    """,
+                    (hf_plan_name, hf_limit, hf_used, _next_utc_midnight_iso(), now),
+                )
 
     def recommend(
         self,

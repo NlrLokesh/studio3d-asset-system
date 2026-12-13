@@ -646,8 +646,23 @@ def create_app(
     def api_asset_detail(asset_id: str, version: Optional[str] = Query(None)) -> dict[str, Any]:
         _, _, _, lib, _, _ = _services()
         try:
+            asset = lib.get_asset(asset_id)
+            versions_raw = lib.list_versions(asset_id)
+            if not versions_raw:
+                return {
+                    "asset": asset.model_dump(),
+                    "version": None,
+                    "version_dir": None,
+                    "files": [],
+                    "versions": [],
+                    "history": lib.get_history(asset_id),
+                    "where_used": lib.where_used(asset_id),
+                    "qa_report": None,
+                    "checksums_verified": False,
+                    "is_draft": True,
+                }
             bundle = lib.retrieve_asset(asset_id, version_tag=version, verify_checksums=True)
-            versions = [v.model_dump() for v in lib.list_versions(asset_id)]
+            versions = [v.model_dump() for v in versions_raw]
             history = lib.get_history(asset_id)
             where_used = lib.where_used(asset_id)
         except Studio3DError as exc:

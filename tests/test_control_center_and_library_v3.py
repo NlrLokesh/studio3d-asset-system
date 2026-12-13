@@ -279,3 +279,9 @@ def test_v3_api_routes_and_clean_ui_markers(tmp_path: Path) -> None:
     assert rdata["lifecycle_state"] == "APPROVED" and rdata["files_committed"] == 3
     detail_r = client.get(f"/api/assets/{rdata['asset_id']}").json()
     assert {f["role"] for f in detail_r["files"]} == {"glb", "blend", "preview"}
+
+    # Draft asset (0 committed versions) must be selectable (200) and deletable
+    draft = lib_live.create_asset("VEH", "BIKE", "Unfinished Draft Bike")
+    draft_det = client.get(f"/api/assets/{draft.asset_id}")
+    assert draft_det.status_code == 200 and draft_det.json()["is_draft"] is True
+    assert client.delete(f"/api/assets/{draft.asset_id}", params={"confirm": "true"}).status_code == 200

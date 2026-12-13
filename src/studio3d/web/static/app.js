@@ -679,6 +679,25 @@ window.loadAssetDetail = async function (assetId, version = null) {
   body.style.display = "block";
 
   const a = d.asset, v = d.version, wu = d.where_used || {};
+  if (d.is_draft || !v) {
+    body.innerHTML = `
+      <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:10px;flex-wrap:wrap;gap:6px">
+        <div><strong>${esc(a.asset_id)}</strong> <span class="badge">${esc(a.public_ast_id || "")}</span> — ${esc(a.name)} <span class="badge warn">DRAFT (No Version Committed)</span></div>
+        <div class="btn-row" style="margin:0">
+          ${a.status === "ARCHIVED"
+            ? `<button class="btn secondary" onclick="restoreAssetUI('${esc(a.asset_id)}')">Restore</button>`
+            : `<button class="btn" onclick="archiveAssetUI('${esc(a.asset_id)}')">Archive</button>`}
+          <button class="btn danger" onclick="deleteAssetUI('${esc(a.asset_id)}')">Delete Draft Asset</button>
+        </div>
+      </div>
+      <div class="muted" style="margin-bottom:12px">This asset has no committed 3D version yet (often from an interrupted or failed generation job). You can safely delete this draft or attach a new version via <strong>+ Import Ready Model</strong>.</div>
+      <div class="kv-list">
+        <div class="kv-row"><span class="kv-k">UUID</span><span>${esc(a.asset_uuid)}</span></div>
+        <div class="kv-row"><span class="kv-k">Category / Subtype</span><span>${esc(a.category)} / ${esc(a.subtype)}</span></div>
+        <div class="kv-row"><span class="kv-k">Created</span><span>${esc(a.created_at)}</span></div>
+      </div>`;
+    return;
+  }
   const glbFile = d.files.find((f) => f.role === "glb");
   const blendFile = d.files.find((f) => f.role === "blend");
   const fbxFile = d.files.find((f) => f.role === "fbx");

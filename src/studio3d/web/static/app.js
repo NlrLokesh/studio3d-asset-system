@@ -836,6 +836,38 @@ window.exportUnity = async function (assetId, ver) {
   loadAssetDetail(assetId, ver);
 };
 
+document.getElementById("vault-ready-form")?.addEventListener("submit", async (e) => {
+  e.preventDefault();
+  const msg = document.getElementById("vault-ready-msg");
+  const modelInp = document.getElementById("vr-model");
+  const prevInp = document.getElementById("vr-previews");
+  const blendInp = document.getElementById("vr-blend");
+  if (!modelInp?.files?.length) {
+    if (msg) msg.textContent = "Please choose a 3D file (.blend, .glb, .fbx, or .obj).";
+    return;
+  }
+  const fd = new FormData();
+  fd.append("existing_asset_id", document.getElementById("vr-existing")?.value || "");
+  fd.append("name", document.getElementById("vr-name")?.value || "Ready Asset");
+  fd.append("category", document.getElementById("vr-cat")?.value || "VEH");
+  fd.append("subtype", document.getElementById("vr-sub")?.value || "AUTO");
+  fd.append("render_missing_previews", document.getElementById("vr-render-prev")?.checked ? "true" : "false");
+  fd.append("model_file", modelInp.files[0]);
+  if (blendInp?.files?.length) fd.append("extra_blend", blendInp.files[0]);
+  if (prevInp?.files?.length) {
+    for (const f of prevInp.files) fd.append("preview_images", f);
+  }
+  if (msg) msg.textContent = "Importing ready asset into Vault (Blender exports .glb/previews if needed)...";
+  try {
+    const res = await api("/api/vault/import-ready", { method: "POST", body: fd });
+    if (msg) msg.textContent = `Saved ${res.asset_id} ${res.version_tag} (${res.lifecycle_state}, ${res.files_committed} files).`;
+    await Promise.all([searchAssets(), loadStudioData(), loadHealthAndHome()]);
+    await loadAssetDetail(res.asset_id, res.version_tag);
+  } catch (err) {
+    if (msg) msg.textContent = `Error: ${err.message}`;
+  }
+});
+
 // --- HUB 3: ENGINES, EXTERNAL LINKS, PLANS & LIVE TIMERS ---
 
 window.loadEnginesOverview = async function () {

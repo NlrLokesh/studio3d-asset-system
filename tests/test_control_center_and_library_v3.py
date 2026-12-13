@@ -211,7 +211,7 @@ def test_v3_api_routes_and_clean_ui_markers(tmp_path: Path) -> None:
     client = TestClient(app)
 
     idx = client.get("/").text
-    for marker in ("studio-stage-wrap", "studio-mode-bar", "studio-helper-drawer", "resetHfQuota", "hf-token-input", "tab-engines", "tab-control", "tab-ops", 'type="importmap"'):
+    for marker in ("studio-stage-wrap", "studio-mode-bar", "studio-helper-drawer", "vault-ready-form", "resetHfQuota", "hf-token-input", "tab-engines", "tab-control", "tab-ops", 'type="importmap"'):
         assert marker in idx
 
     assert client.get("/api/engines/overview").status_code == 200
@@ -263,3 +263,19 @@ def test_v3_api_routes_and_clean_ui_markers(tmp_path: Path) -> None:
     assert rst.status_code == 200
     assert rst.json()["hf_zerogpu_remaining_sec"] == cfg.generation.hf_zerogpu_daily_limit_sec
     client.post("/api/ai/hf-token", json={"hf_token": ""})
+
+    # Direct Ready Asset Vault Import (.glb + preview image + optional .blend)
+    ready_res = client.post(
+        "/api/vault/import-ready",
+        data={"category": "VEH", "subtype": "AUTO", "name": "Ready Glass Auto"},
+        files=[
+            ("model_file", ("ready.glb", b"glTF-READY-PAYLOAD-001", "application/octet-stream")),
+            ("extra_blend", ("ready.blend", b"BLENDER-v503", "application/octet-stream")),
+            ("preview_images", ("front.png", buf.getvalue(), "image/png")),
+        ],
+    )
+    assert ready_res.status_code == 200
+    rdata = ready_res.json()
+    assert rdata["lifecycle_state"] == "APPROVED" and rdata["files_committed"] == 3
+    detail_r = client.get(f"/api/assets/{rdata['asset_id']}").json()
+    assert {f["role"] for f in detail_r["files"]} == {"glb", "blend", "preview"}

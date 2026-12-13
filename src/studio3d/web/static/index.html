@@ -4,7 +4,7 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>Studio3D — Unified AI 3D Platform &amp; Project Control Center</title>
-  <link rel="stylesheet" href="/static/styles.css?v=0.9.13" />
+  <link rel="stylesheet" href="/static/styles.css?v=0.9.14" />
 </head>
 <body>
   <div class="shell">
@@ -232,6 +232,50 @@
         <div class="grid-2 library-split">
           <div class="card">
             <h3>Vault Assets (<span id="asset-count">0</span>)</h3>
+            <details class="compact-box" style="margin-bottom:10px">
+              <summary>+ Import Ready Model / .blend / Preview Images to Vault</summary>
+              <form id="vault-ready-form" style="margin-top:10px">
+                <div class="muted" style="font-size:11px;margin-bottom:8px">Save an edited <code>.blend</code>, ready <code>.glb</code>/<code>.fbx</code>, or render images straight into Vault with previews intact.</div>
+                <div class="form-row">
+                  <label>Existing Asset ID (blank = New)
+                    <input id="vr-existing" placeholder="e.g. VEH-AUTO-000005 (for v002)" />
+                  </label>
+                  <label>Name
+                    <input id="vr-name" placeholder="e.g. Bajaj RE Custom Glass" required />
+                  </label>
+                </div>
+                <div class="form-row">
+                  <label>Category
+                    <select id="vr-cat">
+                      <option value="VEH">VEH</option><option value="BLD">BLD</option>
+                      <option value="ENV">ENV</option><option value="PROP">PROP</option>
+                      <option value="CHAR">CHAR</option><option value="ANIM">ANIM</option><option value="GEN">GEN</option>
+                    </select>
+                  </label>
+                  <label>Subtype
+                    <input id="vr-sub" value="AUTO" required />
+                  </label>
+                </div>
+                <div class="form-row">
+                  <label>3D File (.blend / .glb / .fbx / .obj)
+                    <input type="file" id="vr-model" accept=".blend,.glb,.gltf,.fbx,.obj" required />
+                  </label>
+                  <label>Preview Images (optional PNG/JPG)
+                    <input type="file" id="vr-previews" accept="image/*" multiple />
+                  </label>
+                </div>
+                <div class="form-row">
+                  <label>Extra .blend Source (optional)
+                    <input type="file" id="vr-blend" accept=".blend" />
+                  </label>
+                  <label class="checkbox-label">
+                    <input type="checkbox" id="vr-render-prev" checked /> Auto-Render 3D Previews if None
+                  </label>
+                </div>
+                <button type="submit" class="btn primary" style="margin-top:4px">Save Ready Asset to Vault</button>
+                <div id="vault-ready-msg" class="muted" style="font-size:11px;margin-top:6px"></div>
+              </form>
+            </details>
             <details class="compact-box" style="margin-bottom:10px">
               <summary>Manage Projects &amp; Collections (PRJ / COL)</summary>
               <div style="margin-top:8px">
@@ -546,6 +590,6 @@
     }
   }
   </script>
-  <script type="module" src="/static/app.js?v=0.9.13"></script>
+  <script type="module" src="/static/app.js?v=0.9.14"></script>
 </body>
 </html>

@@ -79,16 +79,17 @@ def run_pipeline(spec: dict[str, Any]) -> dict[str, Any]:
     lod2_max = int(budgets.get("lod2_max_tris", 1200))
 
     spec_params = spec.get("params") or {}
-    if mode == "import" and spec_params.get("quad_retopo", True):
+    preserve_ready = bool(spec.get("preserve_ready_asset", False))
+    if mode == "import" and not preserve_ready and spec_params.get("quad_retopo", True):
         if not any(len(o.data.materials) > 0 for o in mesh_objs):
             common.quad_remesh_meshes(mesh_objs, target_quads=max(600, (lod0_max // 2) - 200))
 
-    lod0_tris = common.decimate_to_budget(mesh_objs, lod0_max)
-    if mode == "import":
+    lod0_tris = common.count_triangles(mesh_objs) if preserve_ready else common.decimate_to_budget(mesh_objs, lod0_max)
+    if mode == "import" and not preserve_ready:
         common.apply_smooth_shading(mesh_objs, angle_deg=45.0)
         common.ensure_import_material(mesh_objs, spec.get("projection_image_path"))
         common.normalize_import_pbr(mesh_objs, category)
-    uv_ok = common.unwrap_uvs(mesh_objs, overwrite_existing=(mode != "import"))
+    uv_ok = True if preserve_ready else common.unwrap_uvs(mesh_objs, overwrite_existing=(mode != "import"))
 
     material_details = common.extract_material_specs(mesh_objs)
 

@@ -27,7 +27,7 @@ def get_mesh_objects(objects: list[bpy.types.Object] | None = None) -> list[bpy.
 
 
 def import_model(filepath: str) -> list[bpy.types.Object]:
-    """Import GLB, GLTF, FBX, or OBJ and return newly created objects."""
+    """Import GLB, GLTF, FBX, OBJ, or safe .blend datablocks and return newly created objects."""
     ext = Path(filepath).suffix.lower()
     before = set(bpy.data.objects)
     if ext in {".glb", ".gltf"}:
@@ -36,6 +36,13 @@ def import_model(filepath: str) -> list[bpy.types.Object]:
         bpy.ops.import_scene.fbx(filepath=filepath)
     elif ext == ".obj":
         bpy.ops.wm.obj_import(filepath=filepath)
+    elif ext == ".blend":
+        # Safe datablock-only load: imports objects/meshes/materials without running embedded scripts.
+        with bpy.data.libraries.load(filepath, link=False) as (data_from, data_to):
+            data_to.objects = list(data_from.objects)
+        for obj in data_to.objects:
+            if obj is not None and obj.name not in bpy.context.scene.collection.objects:
+                bpy.context.scene.collection.objects.link(obj)
     else:
         raise ValueError(f"Unsupported 3D import format: {ext}")
     return [obj for obj in bpy.data.objects if obj not in before]

@@ -14,6 +14,7 @@ from fastapi.responses import FileResponse, HTMLResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 
+from studio3d.blender_engine.runner import BlenderRunner
 from studio3d.control_center.service import ControlCenterService
 from studio3d.core.checksums import compute_sha256
 from studio3d.core.config import find_repo_root, load_config
@@ -140,6 +141,7 @@ class GateDecisionBody(BaseModel):
 
 ALLOWED_IMAGE_EXTS = {".png", ".jpg", ".jpeg", ".webp"}
 ALLOWED_MODEL_EXTS = {".glb", ".gltf", ".obj", ".fbx"}
+ALLOWED_VAULT_MODEL_EXTS = {".glb", ".gltf", ".obj", ".fbx", ".blend"}
 
 
 def _safe_upload_name(raw_name: str, allowed_exts: set[str]) -> str:
@@ -439,6 +441,172 @@ def create_app(
             "asset_id": asset.asset_id,
             "message": f"Job {job.job_id} queued for {asset.asset_id}. Auto-refreshing when Blender finishes...",
         }
+
+    @app.post("/api/vault/import-ready")
+    async def api_vault_import_ready(
+        category: str = Form("VEH"),
+        subtype: str = Form("AUTO"),
+        name: str = Form(...),
+        description: str = Form(""),
+        tags: str = Form(""),
+        existing_asset_id: Optional[str] = Form(None),
+        target_length_m: Optional[float] = Form(None),
+        render_missing_previews: bool = Form(True),
+        model_file: UploadFile = File(...),
+        extra_blend: Optional[UploadFile] = File(default=None),
+        preview_images: list[UploadFile] = File(default=[]),
+    ) -> dict[str, Any]:
+        cfg, storage, db, lib, jm, _ = _services()
+        if not model_file.filename:
+            raise HTTPException(status_code=400, detail="Model file is required")
+        safe_model_name = _safe_upload_name(model_file.filename, ALLOWED_VAULT_MODEL_EXTS)
+        model_ext = Path(safe_model_name).suffix.lower()
+
+        saved_previews_raw: list[tuple[str, bytes]] = []
+        for idx, pimg in enumerate(preview_images):
+            if not pimg.filename:
+                continue
+            pname = _safe_upload_name(pimg.filename, ALLOWED_IMAGE_EXTS)
+            saved_previews_raw.append((f"prev_{idx}_{pname}", await pimg.read()))
+
+        blend_bytes: Optional[tuple[str, bytes]] = None
+        if extra_blend is not None and extra_blend.filename:
+            bname = _safe_upload_name(extra_blend.filename, {".blend"})
+            blend_bytes = (bname, await extra_blend.read())
+
+        model_bytes = await model_file.read()
+        existing_id = (existing_asset_id or "").strip() or None
+        try:
+            asset = (
+                lib.get_asset(existing_id)
+                if existing_id
+                else lib.create_asset(
+                    category=category,
+                    subtype=subtype,
+                    name=name,
+                    description=description,
+                    tags=[t.strip() for t in tags.split(",") if t.strip()],
+                )
+            )
+        except (Studio3DError, ValueError) as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+        job = jm.create_job(
+            job_type="vault_import_ready",
+            asset_uuid=asset.asset_uuid,
+            payload={"asset_id": asset.asset_id, "file": safe_model_name},
+        )
+        jm.start_job(job.job_id)
+        staging = storage.allocate_job_staging(job.job_id)
+        try:
+            model_path = staging / safe_model_name
+            model_path.write_bytes(model_bytes)
+            preview_paths: list[Path] = []
+            for pname, pbytes in saved_previews_raw:
+                pp = staging / pname
+                pp.write_bytes(pbytes)
+                preview_paths.append(pp)
+            extra_blend_path: Optional[Path] = None
+            if blend_bytes is not None:
+                extra_blend_path = staging / blend_bytes[0]
+                extra_blend_path.write_bytes(blend_bytes[1])
+
+            files_to_commit: list[dict[str, str]] = []
+            dims = {"width_x_m": 0.0, "length_y_m": 0.0, "height_z_m": 0.0, "min_z_m": 0.0}
+            poly = {"lod0": 0, "lod1": 0, "lod2": 0}
+            mat_details: list[dict[str, Any]] = []
+            blender_ver: Optional[str] = None
+
+            if model_ext == ".glb" and (preview_paths or not render_missing_previews):
+                files_to_commit.append({"role": "glb", "src_path": str(model_path)})
+                if extra_blend_path is not None:
+                    files_to_commit.append({"role": "blend", "src_path": str(extra_blend_path)})
+                for pp in preview_paths:
+                    files_to_commit.append({"role": "preview", "src_path": str(pp)})
+            else:
+                blend_out = staging / "blender_out"
+                spec = {
+                    "mode": "import",
+                    "category": asset.category,
+                    "subtype": asset.subtype,
+                    "asset_name": asset.asset_id,
+                    "input_path": str(model_path),
+                    "output_dir": str(blend_out),
+                    "target_length_m": target_length_m,
+                    "preserve_ready_asset": True,
+                    "bake_textures": False,
+                    "generate_lods": False,
+                    "generate_colliders": True,
+                    "render_previews": (len(preview_paths) == 0 and render_missing_previews),
+                    "preview_size": 512,
+                }
+                brep = BlenderRunner(cfg).run_job(spec, timeout_sec=300)
+                blender_ver = brep.get("blender_version")
+                dims = brep.get("dimensions_m", dims)
+                poly = brep.get("polycount", poly)
+                mat_details = brep.get("material_details", [])
+                b_files = brep.get("files", {})
+
+                if model_ext == ".glb":
+                    files_to_commit.append({"role": "glb", "src_path": str(model_path)})
+                elif b_files.get("glb"):
+                    files_to_commit.append({"role": "glb", "src_path": b_files["glb"]})
+
+                if model_ext == ".fbx":
+                    files_to_commit.append({"role": "fbx", "src_path": str(model_path)})
+                elif b_files.get("fbx"):
+                    files_to_commit.append({"role": "fbx", "src_path": b_files["fbx"]})
+
+                if model_ext == ".blend":
+                    files_to_commit.append({"role": "blend", "src_path": str(model_path)})
+                elif extra_blend_path is not None:
+                    files_to_commit.append({"role": "blend", "src_path": str(extra_blend_path)})
+                elif b_files.get("blend"):
+                    files_to_commit.append({"role": "blend", "src_path": b_files["blend"]})
+
+                for col_p in b_files.get("colliders", []):
+                    files_to_commit.append({"role": "collider", "src_path": col_p})
+                if preview_paths:
+                    for pp in preview_paths:
+                        files_to_commit.append({"role": "preview", "src_path": str(pp)})
+                else:
+                    for bp in b_files.get("previews", []):
+                        files_to_commit.append({"role": "preview", "src_path": bp})
+
+            version = lib.commit_version(
+                asset_id=asset.asset_id,
+                generation_method="ready_vault_import",
+                blender_version=blender_ver,
+                source_reference=safe_model_name,
+                source_license="Custom-Original",
+                dimensions_json=dims,
+                polycount_lod0=int(poly.get("lod0", 0)),
+                polycount_lod1=int(poly.get("lod1", 0)),
+                polycount_lod2=int(poly.get("lod2", 0)),
+                texture_info_json={"materials": mat_details, "preserved_ready": True},
+                change_notes=description or f"Direct ready import ({safe_model_name})",
+                files=files_to_commit,
+                initial_state=LifecycleState.QA_PENDING,
+            )
+            lib.record_qa_report(
+                asset.asset_id,
+                version.version_tag,
+                True,
+                {"ready_import": {"pass": True, "source": safe_model_name, "files": len(files_to_commit)}},
+            )
+            version = lib.approve_version(asset.asset_id, version.version_tag)
+            storage.cleanup_job_staging(job.job_id)
+            res = {
+                "asset_id": asset.asset_id,
+                "version_tag": version.version_tag,
+                "lifecycle_state": version.lifecycle_state.value,
+                "files_committed": len(files_to_commit),
+            }
+            jm.complete_job(job.job_id, res)
+            return res
+        except Exception as exc:
+            jm.fail_job(job.job_id, f"{type(exc).__name__}: {exc}")
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
 
     @app.get("/api/assets")
     def api_list_assets(
